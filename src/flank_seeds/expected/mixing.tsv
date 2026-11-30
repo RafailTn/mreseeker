@@ -1,0 +1,13 @@
+stratum	mirna_species	n	share_same_species	lo	hi
+core	both	12469	0.9002	0.8948	0.9053
+core	human_only	8597	0.8946	0.8879	0.9009
+core	rat_only	3872	0.9124	0.9031	0.9209
+flank150	both	4503	0.8659	0.8556	0.8755
+flank150	human_only	3352	0.8646	0.8526	0.8757
+flank150	rat_only	1151	0.8697	0.8490	0.8879
+flank300	both	2095	0.8014	0.7838	0.8180
+flank300	human_only	1576	0.7931	0.7724	0.8124
+flank300	rat_only	519	0.8266	0.7916	0.8567
+noseed300	both	17103	0.7755	0.7692	0.7817
+noseed300	human_only	12986	0.7681	0.7607	0.7752
+noseed300	rat_only	4117	0.7991	0.7866	0.8111

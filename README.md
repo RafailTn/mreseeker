@@ -196,6 +196,9 @@ The flank brings most of the gain at 150 nt. 300 nt adds a further 0.002–0.008
 mostly from rows whose seed match lies 51–125 nt from the core. On the two small CLASH sets
 (Hejret 2023, Klimentova 2022, ~1,000 rows each) the windows are within noise of each other.
 
+The evidence that these flanks hold real seed sites (enrichment, miRNA specificity, AGO2 response to over-expression,
+human/rat mixing) can be rerun from public data: see [`src/flank_seeds/README.md`](src/flank_seeds/README.md).
+
 ---
 
 ## Repository layout
@@ -203,6 +206,7 @@ mostly from rows whose seed match lies 51–125 nt from the core. On the two sma
 ```
 src/cnn/              CNN inference (predict_cnn.py), duplex plots (plot_duplex.py)
 src/training/cnn/     CNN model + training/explain CLI, duplex decoder, Optuna search
+src/flank_seeds/      evidence for seed sites just outside the 50-nt window (reproducible, see its README)
 src/eqtl_analysis/    GTEx eQTL scoring with the CNN
 src/figures/          README benchmark panel (+ poster_style.py palette)
 cnn_checkpoints/      shipped CNN checkpoint
