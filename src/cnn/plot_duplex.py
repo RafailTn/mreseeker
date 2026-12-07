@@ -2,7 +2,7 @@
 """
 plot_duplex.py — draw the duplex a CNN prediction relied on.
 
-Reads the outputs of ``cnn_branches_mirbind.py explain --duplex --dump-matrix``
+Reads the outputs of ``cnn_branches_mreseeker.py explain --duplex --dump-matrix``
 and writes one PNG per selected row:
 
   top     the (miRNA × MRE) Integrated-Gradients map, diverging around 0, with

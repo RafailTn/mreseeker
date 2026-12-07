@@ -3,12 +3,12 @@
 Keep only the GTEx eQTLs that land on a base actually paired to the miRNA in
 the CNN duplex of a CNN true-positive (MRE, miRNA) pair.
 
-The duplex is the one the model relied on: `cnn_branches_mirbind.py explain
+The duplex is the one the model relied on: `cnn_branches_mreseeker.py explain
 --duplex` decodes it from the Integrated-Gradients map of the pairing matrix
 (see duplex_decode.py). Inputs are produced by
 
     src/eqtl_analysis/tp_pairs.py                       ->  data/eqtl_tp_pairs.tsv
-    src/training/cnn/cnn_branches_mirbind.py explain \
+    src/training/cnn/cnn_branches_mreseeker.py explain \
         --input data/eqtl_tp_pairs.tsv --mre-col mre_seq --mirna-col mirna_seq \
         --duplex --output results/eqtl_duplex/eqtl_tp_explain.tsv
 
@@ -236,7 +236,7 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--eqtl', required=True, help='Merged GTEx eQTL x fragment TSV.')
     ap.add_argument('--explain', required=True,
-                    help='TSV from cnn_branches_mirbind.py explain --duplex.')
+                    help='TSV from cnn_branches_mreseeker.py explain --duplex.')
     ap.add_argument('--mre-col', default='mre_seq', help='MRE column of --explain.')
     ap.add_argument('--mirna-col', default='mirna_seq', help='miRNA column of --explain.')
     ap.add_argument('-o', required=True, help='Filtered output TSV (in_interaction only).')

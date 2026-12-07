@@ -27,16 +27,16 @@ Required:
 
 Usage
 -----
-  python cnn_branches_mirbind.py train \\
+  python cnn_branches_mreseeker.py train \\
       --train data/train.csv --val data/val.csv \\
-      --out checkpoints/cnn_mirbind.pt --epochs 40
+      --out checkpoints/cnn_mreseeker.pt --epochs 40
 
-  python cnn_branches_mirbind.py predict \\
-      --checkpoint checkpoints/cnn_mirbind.pt \\
+  python cnn_branches_mreseeker.py predict \\
+      --checkpoint checkpoints/cnn_mreseeker.pt \\
       --input data/test.csv --output predictions.tsv
 
-  python cnn_branches_mirbind.py predict-ensemble \\
-      --checkpoints checkpoints/cnn_mirbind_fold*.pt \\
+  python cnn_branches_mreseeker.py predict-ensemble \\
+      --checkpoints checkpoints/cnn_mreseeker_fold*.pt \\
       --inputs data/test1.csv data/test2.csv \\
       --output-dir predictions/
 """
@@ -74,7 +74,7 @@ except ImportError:
 
 # Shared binding-type classifier (one definition across training undersampling
 # and error_analysis.py).  Imported flat when run as a script from cnn/,
-# package-style when imported as cnn.cnn_branches_mirbind.
+# package-style when imported as cnn.cnn_branches_mreseeker.
 try:
     import binding_types as _bt
     import duplex_decode as _dd
@@ -734,7 +734,7 @@ class MiRNAInteractionDataset(Dataset):
 # ---------------------------------------------------------------------------
 
 # Activation factory for the 2D sequence branch (conv + dense blocks). The
-# vector branches keep their own GELU; only the miRBind branch is tunable here.
+# vector branches keep their own GELU; only the 2D sequence branch is tunable here.
 _ACTIVATIONS = {
     "leaky_relu": lambda: nn.LeakyReLU(0.1, inplace=True),
     "relu":       lambda: nn.ReLU(inplace=True),
@@ -913,7 +913,7 @@ class MultiStatPool2d(nn.Module):
         return torch.cat([mx, mean, summ], dim=1)                 # (B, 3C)
 
 
-class MiRBindSeqBranch(nn.Module):
+class MRESeekerSeqBranch(nn.Module):
     """miRBind-style sequence branch.
 
     Takes the 2D WC-complementarity matrix (B, 1, MAX_MIRNA, MRE_LEN) and
@@ -1001,21 +1001,21 @@ class MiRBindSeqBranch(nn.Module):
 # Main model
 # ---------------------------------------------------------------------------
 
-class MiRBindCNN(nn.Module):
+class MRESeekerCNN(nn.Module):
     """Single-branch CNN with a miRBind-style 2D sequence branch.
 
-    Sequence branch (miRBind)
+    Sequence branch (miRBind-style)
         2D WC-complementarity matrix → 6 Conv2d blocks → dense → seq_dim
         embedding, fed directly into the classifier head.
 
     Parameters
     ----------
     seq_filters : int
-        Number of 2D conv filters in the miRBind sequence branch.
+        Number of 2D conv filters in the 2D sequence branch.
     seq_dim : int
         Output embedding size of the sequence branch (after dense layers).
     seq_dropout : float
-        Dropout inside the miRBind 2D CNN blocks and the classifier head.
+        Dropout inside the 2D CNN blocks and the classifier head.
     pair_random_init : bool
         Start the learnable pairing table from pure noise instead of its chemistry
         priors — for "dinuc" that drops both the channel-0 strength prior and the
@@ -1182,8 +1182,8 @@ class MiRBindCNN(nn.Module):
         self.seq_cons_channels = self.seq_cons_mode != "none"
         n_pair_ch += {"none": 0, "mre": 1, "both": 2}[self.seq_cons_mode]
 
-        # ── miRBind 2D sequence branch ───────────────────────────────────────
-        self.seq_branch = MiRBindSeqBranch(
+        # ── 2D sequence branch (miRBind-style) ─────────────────────────────────────
+        self.seq_branch = MRESeekerSeqBranch(
             n_filters=seq_filters, out_dim=seq_dim, dropout=seq_dropout,
             in_ch=n_pair_ch, pool=seq_pool,
             n_conv_blocks=n_conv_blocks, n_pool_blocks=n_pool_blocks,
@@ -1460,7 +1460,7 @@ def _elr_penalty(logits: torch.Tensor, idx: torch.Tensor, target: torch.Tensor,
 
 
 @torch.no_grad()
-def evaluate(model: MiRBindCNN, loader: DataLoader,
+def evaluate(model: MRESeekerCNN, loader: DataLoader,
              device: torch.device,
              pos_weight: Optional[torch.Tensor] = None,
              gamma: float = 0.0,
@@ -1495,7 +1495,7 @@ def evaluate(model: MiRBindCNN, loader: DataLoader,
 
 
 @torch.no_grad()
-def predict_logits(model: MiRBindCNN, loader: DataLoader,
+def predict_logits(model: MRESeekerCNN, loader: DataLoader,
                    device: torch.device) -> tuple[np.ndarray, np.ndarray]:
     """Return (logits, labels) for every sample in `loader` in dataset order.
 
@@ -1797,7 +1797,7 @@ def _cons_kwargs_for_mode(mode: str, args: argparse.Namespace) -> dict:
     }
 
 
-def _cons_kwargs_for_ckpt(args: argparse.Namespace, model: "MiRBindCNN") -> dict:
+def _cons_kwargs_for_ckpt(args: argparse.Namespace, model: "MRESeekerCNN") -> dict:
     """Same as _cons_kwargs, but for inference: the *checkpoint* decides.
 
     predict / predict-ensemble / explain must feed conservation exactly when the
@@ -1874,7 +1874,7 @@ class ModelEMA:
 
 
 def _train_one_run(
-    model: MiRBindCNN,
+    model: MRESeekerCNN,
     train_loader: DataLoader,
     val_loader: DataLoader,
     train_ds: MiRNAInteractionDataset,
@@ -2155,7 +2155,7 @@ def _run_single(args: argparse.Namespace, device: torch.device) -> None:
                                 weights=train_weights)
 
     model_args = _model_args_from_cli(args)
-    model = MiRBindCNN(**model_args).to(device)
+    model = MRESeekerCNN(**model_args).to(device)
     print(f"Model parameters: {sum(p.numel() for p in model.parameters()) / 1e6:.2f}M")
 
     if HAS_WANDB and getattr(args, "wandb_project", None):
@@ -2282,7 +2282,7 @@ def _run_kfold(args: argparse.Namespace, device: torch.device) -> None:
                                     num_workers=args.num_workers)
 
         fold_model_args = dict(model_args)
-        model = MiRBindCNN(**fold_model_args).to(device)
+        model = MRESeekerCNN(**fold_model_args).to(device)
         if fold == 1:
             print(f"Model parameters: "
                   f"{sum(p.numel() for p in model.parameters()) / 1e6:.2f}M")
@@ -2451,7 +2451,7 @@ def _write_error_dump(path: str | Path, df_in: pd.DataFrame,
 
 
 def _load_ckpt_model(checkpoint: str | Path,
-                     device: torch.device) -> tuple[MiRBindCNN, dict]:
+                     device: torch.device) -> tuple[MRESeekerCNN, dict]:
     """Load a trained checkpoint into an eval-mode model.
 
     Returns ``(model, ckpt)``. Checkpoints are self-contained: each stores its
@@ -2489,7 +2489,7 @@ def _load_ckpt_model(checkpoint: str | Path,
                  "seq_con_channel", "con_transform", "con_scale",
                  "con_median", "con_iqr", "seq_nbr_feature"):
         margs.pop(dead, None)
-    model = MiRBindCNN(**margs).to(device)
+    model = MRESeekerCNN(**margs).to(device)
     model.load_state_dict(ckpt["model_state"])
     model.eval()
     return model, ckpt
@@ -2555,7 +2555,7 @@ def cmd_predict_ensemble(args: argparse.Namespace) -> None:
     """
     device = torch.device(args.device)
 
-    models: list[tuple[str, MiRBindCNN]] = []
+    models: list[tuple[str, MRESeekerCNN]] = []
     for ckpt_path in args.checkpoints:
         model, ckpt = _load_ckpt_model(ckpt_path, device)
         name = Path(ckpt_path).stem
@@ -2617,7 +2617,7 @@ def cmd_predict_ensemble(args: argparse.Namespace) -> None:
 # Explain: per-MRE-position attribution of the binding logit
 # ---------------------------------------------------------------------------
 
-def _ig_attribution(model: MiRBindCNN, wc: torch.Tensor,
+def _ig_attribution(model: MRESeekerCNN, wc: torch.Tensor,
                     steps: int) -> torch.Tensor:
     """Integrated Gradients of the binding logit w.r.t. the pairing matrix.
 
@@ -2640,7 +2640,7 @@ def _ig_attribution(model: MiRBindCNN, wc: torch.Tensor,
     return (delta * (total / steps)).detach()
 
 
-def _occlusion_attribution(model: MiRBindCNN, wc: torch.Tensor) -> torch.Tensor:
+def _occlusion_attribution(model: MRESeekerCNN, wc: torch.Tensor) -> torch.Tensor:
     """Per-MRE-position occlusion Δlogit, shape (B, MRE_LEN).
 
     Zero each MRE column of the pairing matrix in turn (removing all pairing that
@@ -2923,7 +2923,7 @@ def main() -> int:
                          "as the score column for cooperativity_analysis.py. "
                          "Ignored without --folds.")
     tr.add_argument("--test",       nargs="+", default=None, metavar="FILE")
-    tr.add_argument("--out",        default="cnn_checkpoints/cnn_mirbind.pt")
+    tr.add_argument("--out",        default="cnn_checkpoints/cnn_mreseeker.pt")
     tr.add_argument("--mre-col",    default="mre_sequence",   dest="mre_col")
     tr.add_argument("--mirna-col",  default="mirna_sequence", dest="mirna_col")
     tr.add_argument("--seq-cons-channels", nargs="?", const="both", default=None,
@@ -2952,12 +2952,12 @@ def main() -> int:
     # Architecture
     tr.add_argument("--seq-filters",     type=int,   default=64,
                     dest="seq_filters",
-                    help="Filters in the 2D miRBind conv blocks.")
+                    help="Filters in the 2D conv blocks.")
     tr.add_argument("--seq-dim",         type=int,   default=128,
                     dest="seq_dim",
                     help="Output embedding size of the sequence branch.")
     tr.add_argument("--seq-dropout",     type=float, default=0.3, dest="seq_dropout",
-                    help="Dropout in the 2D miRBind conv blocks and classifier head.")
+                    help="Dropout in the 2D conv blocks and classifier head.")
     tr.add_argument("--seq-pairing",
                     choices=["binary", "multi", "multi4", "embed", "dinuc"],
                     default="multi", dest="seq_pairing",

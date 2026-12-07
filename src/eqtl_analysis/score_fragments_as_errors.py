@@ -28,7 +28,7 @@ straight into `tp_pairs.py --errors`.
         --input data/GTEx_..._pip_gt_0_9_union_fragments.tsv \
         --input data/GTEx_..._pip_lt_0_01_union_fragments.tsv \
         --source gse304955 \
-        --checkpoint cnn_checkpoints/cnn_branches_mirbind_embed16_restruct.pt \
+        --checkpoint cnn_checkpoints/mreseeker.pt \
         -o errors/gse304955_eqtl_pairs_errors.tsv
 """
 from __future__ import annotations

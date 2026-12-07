@@ -13,7 +13,7 @@ For each unique (variant, MRE-fragment) pair:
   1. Read the 50-nt MRE sequence (gene_b) + miRNA sequence (noncodingRNA).
   2. Verify the SNP falls inside the MRE window (start_b..end_b) and apply the
      ref→alt substitution to build the ALT sequence.
-  3. Score REF and ALT sequences with a sequence-only cnn_branches_mirbind.py
+  3. Score REF and ALT sequences with a sequence-only cnn_branches_mreseeker.py
      checkpoint → P(interaction).
   4. Compute delta_pred = P(alt) - P(ref).
 
@@ -231,7 +231,7 @@ def main() -> int:
                         help="Merged GTEx eQTL × miRBench fragment TSV "
                              "(one PIP group per file).")
     parser.add_argument("--checkpoint", required=True,
-                        help="Sequence-only cnn_branches_mirbind.py checkpoint (.pt)")
+                        help="Sequence-only cnn_branches_mreseeker.py checkpoint (.pt)")
     parser.add_argument("-o", default="eqtl_results_cnn.tsv",
                         help="Output TSV (default: eqtl_results_cnn.tsv)")
     parser.add_argument("--device", default=None,
