@@ -2384,8 +2384,6 @@ def _run_kfold(args: argparse.Namespace, device: torch.device) -> None:
         if n_missing:
             msg += f"  ({n_missing} rows left unscored → 0.0)"
         print(msg)
-        print("  Feed it to `cooperativity_analysis.py --score-col "
-              "interaction_probability` for the neighbour-clustering analysis.")
 
     print(f"{'='*60}")
 
@@ -2919,8 +2917,7 @@ def main() -> int:
     tr.add_argument("--oof-out", default=None, dest="oof_out",
                     help="With --folds, write the --train table back to this path "
                          "with an out-of-fold `interaction_probability` column "
-                         "(each row scored by the fold that held it out). Use it "
-                         "as the score column for cooperativity_analysis.py. "
+                         "(each row scored by the fold that held it out). "
                          "Ignored without --folds.")
     tr.add_argument("--test",       nargs="+", default=None, metavar="FILE")
     tr.add_argument("--out",        default="cnn_checkpoints/cnn_mreseeker.pt")
