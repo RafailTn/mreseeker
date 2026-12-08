@@ -14,6 +14,17 @@ cell-line sets (SAEC, SUM159PT, HSPC, Kasumi-1), all on the original 50-nt windo
 
 `src/eqtl_analysis/` applies the CNN to GTEx eQTLs that fall in miRNA target sites.
 
+`src/viral/` tests whether the CNN generalises to **virally encoded miRNAs** targeting human
+transcripts. The only prior evaluation of any model on this task, microT-CNN's, reports
+recall on positives with no negatives and no competing tool -- but its 2789 EBV/KSHV sites
+are published as a supplementary sheet, so the benchmark runs on that exact set. MRESeeker
+reaches twin AUC 0.63 overall and 0.72 on 3'UTR sites, against TargetScanCnn's 0.57/0.62 and
+seed matching's 0.52/0.55, and 0.60 on the seed-free subset where seed matching is at chance.
+On the same 2243 interactions a uniform-random predictor clears microT-CNN's reported recall
+at both of its thresholds, which is what reporting recall without negatives costs. A human
+host control and the raw TarBase v9 export separate curation from biology; see
+`src/viral/README.md`.
+
 Data: miRBench (Gresova et al., 2025), built on the AGO2 chimeric eCLIP of
 Manakov et al. (2022).
 
@@ -124,6 +135,7 @@ src/cnn/              CNN inference (predict_cnn.py), duplex plots (plot_duplex.
 src/training/cnn/     CNN model + training/explain CLI, duplex decoder, Optuna search
 src/eqtl_analysis/    GTEx eQTL scoring with the CNN
 src/figures/          README benchmark panel (+ poster_style.py palette)
+src/viral/            viral-miRNA benchmark: microT-CNN's own set + TarBase v9 crawl
 cnn_checkpoints/      shipped CNN checkpoint
 data/                 eQTL fragment tables and the CNN-TP pair sets
 dependencies/cnn/     Pixi manifest
@@ -134,4 +146,8 @@ dependencies/cnn/     Pixi manifest
 ## Citations
 
 - Gresova, K., et al. (2025). miRBench datasets (v6). Zenodo. https://doi.org/10.5281/zenodo.14734014
+- Skoufos, G., et al. (2024). TarBase-v9.0. *Nucleic Acids Research* 52, D304-D310. https://doi.org/10.1093/nar/gkad1071
+- Zacharopoulou, E., et al. (2025). microT-CNN. *Briefings in Bioinformatics* 26, bbae678. https://doi.org/10.1093/bib/bbae678
+- Ungerleider, N., et al. (2021). EBV miRNAs ... immune escape. *PLoS Pathogens* 17, e1009217. https://doi.org/10.1371/journal.ppat.1009217
+- Gay, L. A., et al. (2018). qCLASH identifies KSHV microRNA targets in endothelial cells. *Journal of Virology* 92, e02138-17. https://doi.org/10.1128/JVI.02138-17
 - Manakov, S. A., et al. (2022). Scalable and deep profiling of mRNA targets for individual microRNAs with chimeric eCLIP. bioRxiv. https://doi.org/10.1101/2022.02.13.480296

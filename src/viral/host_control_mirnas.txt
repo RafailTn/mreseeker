@@ -1,0 +1,30 @@
+# Human miRNAs for the host control: broadly expressed in the cell lines the two viral
+# qCLASH studies used -- SNU719 (gastric carcinoma) and Akata (Burkitt lymphoma B cells)
+# in Ungerleider 2021 (PMID 33956915), TIVE-LTC (endothelial) in Gay 2018 (PMID 29386283).
+#
+# Their sites are harvested through the same crawl, cut into windows the same way, and
+# then filtered to those two PMIDs, so the only difference from the viral set is whether
+# the miRNA is viral. That is the control that says whether MRESeeker fails on viral
+# miRNAs or on TarBase qCLASH MREs in general.
+hsa-let-7a-5p
+hsa-let-7f-5p
+hsa-let-7i-5p
+hsa-miR-16-5p
+hsa-miR-17-5p
+hsa-miR-19b-3p
+hsa-miR-20a-5p
+hsa-miR-21-5p
+hsa-miR-25-3p
+hsa-miR-26a-5p
+hsa-miR-27a-3p
+hsa-miR-29a-3p
+hsa-miR-30d-5p
+hsa-miR-92a-3p
+hsa-miR-93-5p
+hsa-miR-103a-3p
+hsa-miR-142-3p
+hsa-miR-146a-5p
+hsa-miR-181a-5p
+hsa-miR-191-5p
+hsa-miR-200c-3p
+hsa-miR-221-3p

@@ -50,7 +50,16 @@ errors/
 !results/mirbench_predictor_evaluation.csv
 !results/mirbench_orig_evaluation.csv
 !results/mreseeker_orig_evaluation.csv
+!results/viral_evaluation.csv
+!results/viral_microt_recall.csv
+!results/viral_microt_fpr_sweep.csv
 # The panels' input tables (built outside this branch) and their prediction files.
 data/mirbench_orig
+
+# ── Viral benchmark (src/viral) ──────────────────────────────────────────
+# The TarBase response cache, the harvested site table and the built sets are all
+# regenerable: `bash src/viral/fetch_data.sh` then the run order in src/viral/README.md.
+# The expected/ regression tables under src/viral/ stay tracked.
+data/viral/
 eqtl_results_cnn.tsv
 permutation_importance.tsv

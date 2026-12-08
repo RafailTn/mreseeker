@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Score the viral benchmark and report every metric, per stratum.
+
+Two halves, run separately because the competitors need their own Python 3.8
+environment, exactly as the eight-set README panel does:
+
+    # 1. competitors (miRBench env)
+    /mnt/raid1/rafail/envs/mirbench/bin/python src/viral/eval_viral.py predict \\
+        TargetScanCnn_McGeary2019 Seed7mer Random
+    # 2. MRESeeker, then the metrics (cnn env)
+    pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 \\
+        src/viral/eval_viral.py predict MRESeeker
+    pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 \\
+        src/viral/eval_viral.py score
+
+``predict`` caches one ``data/viral/pred_<predictor>_<set>.npy`` per pair and skips
+what already exists, so either half can be re-run alone.
+
+The ``provenance`` set is a control, not a benchmark: see ``make_negatives.py``. Read a
+``siteswap`` AUROC only against the same predictor's ``provenance`` AUROC.
+
+Metrics
+-------
+APS and AUROC, as in ``src/figures/{mirbench,mreseeker}_orig_eval.py``; plus **twin AUC**
+on the twin set, where positive and negative share a window so only miRNA-specific signal
+can move it.
+
+Recall is reported four ways, because microT-CNN's published 0.5/0.7 thresholds are on
+*its* score scale and a raw comparison across models would be meaningless:
+
+* ``recall@0.5`` / ``recall@0.7`` -- the raw numbers, for literal comparability. These
+  are meaningless for a predictor that does not emit a probability (``Seed7mer`` returns
+  a site count), which is exactly why the calibrated columns below exist;
+* ``recall@youden`` -- at each predictor's own Youden point on ``manakov_test``;
+* ``recall@fpr10`` -- at the threshold giving 10% FPR on ``manakov_test``, the one
+  genuinely matched operating point available across predictors.
+
+The last two are calibrated on human data the viral set never touches, so they put every
+predictor on the same footing.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from sklearn.metrics import average_precision_score, roc_auc_score, roc_curve
+
+_HERE = Path(__file__).resolve().parent
+ROOT = _HERE.parent.parent
+D = ROOT / "data" / "viral"
+CKPT = ROOT / "cnn_checkpoints" / "mreseeker.pt"
+CALIB = ROOT / "data" / "mirbench_orig" / "manakov_test.tsv"
+OUT = ROOT / "results" / "viral_evaluation.csv"
+# Full set names, so the viral arm and the human host control sit side by side.
+SETS = ["viral_twin", "viral_siteswap", "viral_provenance", "host_twin", "microt_twin"]
+CHUNK = 50_000
+# Rows of manakov_test used to calibrate operating points. The full 324k table costs
+# TargetScanCnn ~1.5 h and buys nothing: the thresholds only need a stable FPR estimate,
+# and 50k rows pin a 10% FPR to well under a percentage point. Seeded, so it is fixed.
+CALIB_N = 50_000
+
+
+def load(name: str) -> pd.DataFrame:
+    """One benchmark set, row-filtered exactly as the eight README sets are."""
+    df = pd.read_csv(D / f"{name}.tsv", sep="\t")
+    return df[~df.gene.str.upper().str.contains("[^ACGTU]")].reset_index(drop=True)
+
+
+def calib_rows() -> pd.DataFrame:
+    """The manakov_test subsample the operating points are calibrated on."""
+    df = pd.read_csv(CALIB, sep="\t")
+    df = df[~df.gene.str.upper().str.contains("[^ACGTU]")].reset_index(drop=True)
+    if len(df) > CALIB_N:
+        df = df.sample(CALIB_N, random_state=0).reset_index(drop=True)
+    return df
+
+
+# --------------------------------------------------------------------- predict
+def predict(name: str, df: pd.DataFrame) -> np.ndarray:
+    if name == "Random":
+        return np.random.default_rng(0).random(len(df))
+    if name == "MRESeeker":
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            i, o = Path(td) / "in.tsv", Path(td) / "out.tsv"
+            df.to_csv(i, sep="\t", index=False)
+            subprocess.run([sys.executable, str(ROOT / "src/cnn/predict_cnn.py"),
+                            "--checkpoint", str(CKPT), "--input", str(i), "-o", str(o),
+                            "--mre-col", "gene", "--mirna-col", "noncodingRNA",
+                            "--no-dedup", "--batch-size", "1024"], check=True)
+            return pd.read_csv(o, sep="\t").interaction_probability.to_numpy(float)
+    from miRBench.encoder import get_encoder
+    from miRBench.predictor import get_predictor
+    enc, pr = get_encoder(name), get_predictor(name)
+    out = [np.asarray(pr(enc(df.iloc[i:i + CHUNK].reset_index(drop=True)))).reshape(-1)
+           for i in range(0, len(df), CHUNK)]
+    return np.concatenate(out).astype(float)
+
+
+def cmd_predict(names: list[str]) -> None:
+    for name in names:
+        for s in SETS + ["calib"]:
+            if s != "calib" and not (D / f"{s}.tsv").exists():
+                continue                      # an arm that has not been built yet
+            p = D / f"pred_{name}_{s}.npy"
+            df = calib_rows() if s == "calib" else load(s)
+            if p.exists():
+                # Rebuilding the sets after a fresh crawl changes their length; a cache of
+                # the old length must go, or `score` would silently skip the predictor.
+                if len(np.load(p)) == len(df):
+                    print(f"{name:26} {s:10} cached")
+                    continue
+                print(f"{name:26} {s:10} cache stale ({len(np.load(p))} vs {len(df)}) "
+                      f"-- rescoring")
+            t0 = time.time()
+            np.save(p, predict(name, df))
+            print(f"{name:26} {s:10} n={len(df):>7,} {time.time() - t0:>7.1f}s", flush=True)
+
+
+# ----------------------------------------------------------------------- score
+def twin_auc(scores: np.ndarray, label: np.ndarray) -> float:
+    """Mean P(positive > its twin). Twin sets are built as [all positives, all negatives]
+    in the same window order, so the halves line up by position."""
+    pos, neg = scores[label == 1], scores[label == 0]
+    n = min(len(pos), len(neg))
+    if n == 0:
+        return float("nan")
+    a, b = pos[:n], neg[:n]
+    return float(np.mean((a > b) + 0.5 * (a == b)))
+
+
+def twin_p(scores: np.ndarray, label: np.ndarray) -> float:
+    """Exact two-sided p-value for twin AUC against chance.
+
+    Under the null the model cannot tell a positive from its twin, so each pair is a fair
+    coin and the number of wins is Binomial(n, 1/2). The bootstrap CI does not test this:
+    it describes the spread of *this* score vector, so an unlucky draw can produce a CI
+    that excludes 0.5 -- the uniform-random predictor does exactly that on host_twin
+    (0.535, CI [0.508, 0.561]), at p = 0.009, which is the false positive you would expect
+    to see occasionally. Quote this column, not the CI, when claiming "above chance".
+    """
+    from scipy.stats import binomtest
+    pos, neg = scores[label == 1], scores[label == 0]
+    n = min(len(pos), len(neg))
+    if n < 20:
+        return float("nan")
+    a, b = pos[:n], neg[:n]
+    wins = int((a > b).sum())
+    ties = int((a == b).sum())
+    eff = n - ties                      # ties carry no evidence either way
+    if eff == 0:
+        return 1.0
+    return float(binomtest(wins, eff, 0.5).pvalue)
+
+
+def twin_auc_ci(scores: np.ndarray, label: np.ndarray, n_boot: int = 2000,
+                seed: int = 0) -> tuple[float, float]:
+    """Percentile bootstrap over twin pairs.
+
+    Without this a twin AUC of 0.502 cannot be told from 0.500, and "no miRNA-specific
+    signal" is the headline claim of this benchmark -- it needs an interval, not a point.
+    """
+    pos, neg = scores[label == 1], scores[label == 0]
+    n = min(len(pos), len(neg))
+    if n < 20:
+        return (float("nan"), float("nan"))
+    w = (pos[:n] > neg[:n]) + 0.5 * (pos[:n] == neg[:n])
+    rng = np.random.default_rng(seed)
+    draws = w[rng.integers(0, n, size=(n_boot, n))].mean(axis=1)
+    return (float(np.percentile(draws, 2.5)), float(np.percentile(draws, 97.5)))
+
+
+def _roc_calib(name: str):
+    """ROC of a predictor on the held-out human calibration rows, or None."""
+    p = D / f"pred_{name}_calib.npy"
+    if not p.exists():
+        return None
+    s = np.load(p)
+    y = calib_rows().label.to_numpy()
+    if len(s) != len(y):
+        return None
+    return roc_curve(y, s)
+
+
+def fpr_threshold(name: str, budget: float) -> float:
+    """Score cutoff whose FPR on held-out *human* data is at most ``budget``.
+
+    This is the only way to compare predictors that emit different quantities: MRESeeker
+    a sigmoid in [0.27, 0.95], TargetScanCnn a log-scale KD in [-2.2, 7.1], Seed7mer a
+    site count. A shared *number* like 0.5 is three different operating points; a shared
+    FPR is one.
+
+    The budget is spent on human data the viral sets never touch, so the realised FPR on
+    viral twins is an empirical result, not an assumption -- and worth printing, because
+    the two populations are not the same (see sweep_fpr in microt_recall.py).
+    """
+    r = _roc_calib(name)
+    if r is None:
+        return float("nan")
+    fpr, _, thr = r
+    # The *last* threshold whose FPR is still within budget. searchsorted's first index
+    # at fpr >= budget overshoots, and with a coarse-grained predictor (Seed7mer emits a
+    # handful of distinct counts) it lands below the minimum score, making recall 1.0.
+    i = max(int(np.searchsorted(fpr, budget, side="right")) - 1, 0)
+    return float(thr[i])
+
+
+def thresholds(name: str) -> dict[str, float]:
+    """Operating points calibrated on manakov_test, which the viral set never touches."""
+    r = _roc_calib(name)
+    if r is None:
+        return {"youden": float("nan"), "fpr10": float("nan")}
+    fpr, tpr, thr = r
+    return {"youden": float(thr[np.argmax(tpr - fpr)]),
+            "fpr10": fpr_threshold(name, 0.10)}
+
+
+def strata(name: str, df: pd.DataFrame) -> dict[str, np.ndarray]:
+    """Row masks: all, seed-novel / seed-shared miRNAs, seed-free windows, and region.
+
+    Every mask is defined on the **positive** of each pair and then applied to both
+    members. That matters: ``twin_auc`` compares ``pos[:n]`` with ``neg[:n]`` positionally,
+    so a mask that kept a positive while dropping its twin -- which a per-row seed-free
+    test would do, since the two rows carry different miRNAs over the same window --
+    would silently re-pair every positive with someone else's negative.
+
+    The seed/region strata come from the per-set sidecar ``viral_<set>_strata.tsv``,
+    which make_negatives.py writes row-aligned: the twin set can drop pairs, so indexing
+    viral_meta.tsv positionally would be wrong. The seed-free mask is computed on the
+    positives here and tiled, since the sets are written as ``[positives; negatives]``.
+    """
+    from sites import sites  # local, self-contained
+
+    side = pd.read_csv(D / f"{name}_strata.tsv", sep="\t")
+    if len(side) != len(df):
+        raise SystemExit(f"{name}_strata.tsv has {len(side)} rows for {len(df)} set "
+                         f"rows; re-run make_negatives.py")
+    npos = int((df.label == 1).sum())
+    pos = df[df.label == 1]
+    tile = lambda v: np.resize(np.asarray(v), len(df))      # [positives; negatives]
+
+    stratum = side.seed_stratum.to_numpy()
+    region = side.gene_location.astype(str).to_numpy()
+    seedfree = tile(np.array([not sites(g, m)
+                              for g, m in zip(pos.gene, pos.noncodingRNA)]))
+
+    out = {"all": np.ones(len(df), bool)}
+    for lab in ("seed_novel", "seed_shared"):
+        m = stratum == lab
+        if m.sum() >= 50 and len(set(df.label[m])) == 2:
+            out[lab] = m
+    if seedfree.sum() >= 50:
+        out["seed_free"] = seedfree
+    # Viral qCLASH sites are overwhelmingly in CDS (roughly 25:1 over 3'UTR), which is the
+    # opposite of the training distribution's balance. Split on it: a model that works in
+    # one region and not the other would otherwise be averaged into looking uniformly flat.
+    for r in ("3UTR", "CDS"):
+        m = region == r
+        if m.sum() >= 50 and len(set(df.label[m])) == 2:
+            out[f"region_{r}"] = m
+    return out
+
+
+def cmd_score() -> None:
+    names = sorted({p.name[len("pred_"):-len("_viral_twin.npy")]
+                    for p in D.glob("pred_*_viral_twin.npy")})
+    print(f"predictors found: {names}")
+    rows = []
+    for s in SETS:
+        if not (D / f"{s}.tsv").exists():
+            continue
+        df = load(s)
+        for name in names:
+            p = D / f"pred_{name}_{s}.npy"
+            if not p.exists():
+                continue
+            sc = np.load(p)
+            if len(sc) != len(df):
+                print(f"  SKIP {name}/{s}: {len(sc)} scores for {len(df)} rows")
+                continue
+            thr = thresholds(name)
+            for stn, mask in strata(s, df).items():
+                y, v = df.label.to_numpy()[mask], sc[mask]
+                if len(set(y)) < 2:
+                    continue
+                pos = v[y == 1]
+                is_twin = s.endswith("_twin")
+                tw = twin_auc(v, y) if is_twin else np.nan
+                lo, hi = twin_auc_ci(v, y) if is_twin else (np.nan, np.nan)
+                tp = twin_p(v, y) if is_twin else np.nan
+                rows.append(dict(
+                    dataset=s, stratum=stn, predictor=name, n_samples=int(mask.sum()),
+                    n_positive=int((y == 1).sum()), n_negative=int((y == 0).sum()),
+                    average_precision=average_precision_score(y, v),
+                    roc_auc=roc_auc_score(y, v),
+                    twin_auc=tw, twin_auc_lo=lo, twin_auc_hi=hi, twin_p=tp,
+                    recall_at_0p5=float((pos >= 0.5).mean()),
+                    recall_at_0p7=float((pos >= 0.7).mean()),
+                    recall_at_youden=float((pos >= thr["youden"]).mean()),
+                    recall_at_fpr10=float((pos >= thr["fpr10"]).mean()),
+                    thr_youden=thr["youden"], thr_fpr10=thr["fpr10"]))
+    out = pd.DataFrame(rows)
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    out.to_csv(OUT, index=False)
+    with pd.option_context("display.width", 200, "display.max_columns", 30):
+        print(out[["dataset", "stratum", "predictor", "n_samples", "average_precision",
+                   "roc_auc", "twin_auc", "twin_auc_lo", "twin_auc_hi", "twin_p",
+                   "recall_at_0p5", "recall_at_fpr10"]].to_string(index=False))
+    print(f"\n-> {OUT}")
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(_HERE))
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "score"
+    if cmd == "predict":
+        cmd_predict(sys.argv[2:] or ["MRESeeker"])
+    elif cmd == "score":
+        cmd_score()
+    else:
+        sys.exit(f"usage: {sys.argv[0]} predict <names...> | score")
