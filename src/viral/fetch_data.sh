@@ -100,7 +100,7 @@ nf=$( { gzip -cd "$HYB/GSM2720020_WT_BR1.hyb.txt.gz" 2>/dev/null || true; } \
 #
 # This is a SUBSTITUTE, and a lossy one. The arm was meant to run on VIRmiRNA/VIRmiRtar,
 # the only resource covering HCMV, HSV-1 and HIV-1. Every host of it is dead -- see the
-# "VIRmiRNA" trap in src/viral/README.md before spending any time looking for it.
+# "VIRmiRNA" trap in results/viral/README.md before spending any time looking for it.
 EBV="$ROOT/data/viral/hyb/ebv"
 mkdir -p "$EBV"
 if [ -s "$EBV/ppat.1009217.s015.xlsx" ]; then

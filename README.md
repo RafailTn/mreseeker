@@ -31,7 +31,7 @@ finding that TarBase v9's viral MRE coordinates miss the reads they came from by
 on that export. A KSHV deletion mutant confirms the miRNA-to-site assignment end to end. A
 gene-level arm over EBV+KSHV pairs, where the question is only whether a gene is a target
 at all, separates far less well (AUROC 0.60 vs 0.56 and a validated 0.50 random floor);
-see `src/viral/README.md`.
+see `results/viral/README.md` for the findings and `src/viral/README.md` for data provenance.
 
 Data: miRBench (Gresova et al., 2025), built on the AGO2 chimeric eCLIP of
 Manakov et al. (2022).

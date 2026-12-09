@@ -71,7 +71,7 @@ def main() -> int:
 
     for p in (a.tarbase, a.hyb):
         if not Path(p).exists():
-            sys.exit(f"ERROR: {p} not found -- see the run order in src/viral/README.md")
+            sys.exit(f"ERROR: {p} not found -- see the run order in results/viral/README.md")
 
     tb = pd.read_csv(a.tarbase, sep="\t", keep_default_na=False, na_values=[""])
     hy = pd.read_csv(a.hyb, sep="\t")

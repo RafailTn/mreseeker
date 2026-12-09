@@ -54,6 +54,9 @@ errors/
 !results/viral_microt_recall.csv
 !results/viral_microt_fpr_sweep.csv
 !results/viral_genelevel.csv
+# The viral benchmark's findings write-up (results/* is ignored, so unignore the dir first).
+!results/viral/
+!results/viral/README.md
 # The panels' input tables (built outside this branch) and their prediction files.
 data/mirbench_orig
 
