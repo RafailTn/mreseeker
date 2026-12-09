@@ -56,8 +56,17 @@ D = ROOT / "data" / "viral"
 CKPT = ROOT / "cnn_checkpoints" / "mreseeker.pt"
 CALIB = ROOT / "data" / "mirbench_orig" / "manakov_test.tsv"
 OUT = ROOT / "results" / "viral_evaluation.csv"
-# Full set names, so the viral arm and the human host control sit side by side.
-SETS = ["viral_twin", "viral_siteswap", "viral_provenance", "host_twin", "microt_twin"]
+# Full set names, so the viral arm and the human host control sit side by side. The
+# three `*_hyb_*` sets come from the authors' own chimeric-read calls (src/viral/hyb_sites.py)
+# rather than from TarBase, and they are what gives panel (b)'s curation axis its
+# unfiltered end: `kshv_hyb` keeps every hybrid, `kshv_hyb_min2` applies the papers' own
+# two-read criterion, and `hosthyb` is the human-miRNA control from the same libraries.
+SETS = ["viral_twin", "viral_siteswap", "viral_provenance", "host_twin", "microt_twin",
+        "kshv_hyb_twin", "kshv_hyb_min2_twin", "hosthyb_twin"]
+# Scored elsewhere, predicted here. The gene-level arm (src/viral/eval_transcript.py) needs
+# its windows run through the same predictors and the same caching as everything else, but
+# a window-level AUROC of a gene-level task means nothing, so `score` must skip it.
+PREDICT_ONLY = ["genelevel"]
 CHUNK = 50_000
 # Rows of manakov_test used to calibrate operating points. The full 324k table costs
 # TargetScanCnn ~1.5 h and buys nothing: the thresholds only need a stable FPR estimate,
@@ -102,9 +111,18 @@ def predict(name: str, df: pd.DataFrame) -> np.ndarray:
     return np.concatenate(out).astype(float)
 
 
-def cmd_predict(names: list[str]) -> None:
+def cmd_predict(names: list[str], only: set[str] | None = None) -> None:
+    """Score each predictor on every set, caching one .npy per (predictor, set).
+
+    ``only`` restricts the sets, which is what makes a long run recoverable: a set built
+    *after* a predict job started is invisible to it (the loop checks existence as it
+    gets there), and re-running the whole sweep to pick up one new set would re-pay for
+    the expensive competitor. Pass the set names after ``--sets``.
+    """
     for name in names:
-        for s in SETS + ["calib"]:
+        for s in SETS + PREDICT_ONLY + ["calib"]:
+            if only and s not in only:
+                continue
             if s != "calib" and not (D / f"{s}.tsv").exists():
                 continue                      # an arm that has not been built yet
             p = D / f"pred_{name}_{s}.npy"
@@ -318,7 +336,13 @@ if __name__ == "__main__":
     sys.path.insert(0, str(_HERE))
     cmd = sys.argv[1] if len(sys.argv) > 1 else "score"
     if cmd == "predict":
-        cmd_predict(sys.argv[2:] or ["MRESeeker"])
+        argv = sys.argv[2:]
+        only = None
+        if "--sets" in argv:
+            i = argv.index("--sets")
+            only = set(argv[i + 1:])
+            argv = argv[:i]
+        cmd_predict(argv or ["MRESeeker"], only)
     elif cmd == "score":
         cmd_score()
     else:

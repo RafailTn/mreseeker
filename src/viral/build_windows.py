@@ -110,6 +110,13 @@ def main() -> int:
                     help="minimum fraction of MREs inside their own GENCODE gene (0 disables).")
     ap.add_argument("--gate-enrichment", type=float, default=1.5,
                     help="minimum true/shuffled canonical-site ratio (0 disables).")
+    ap.add_argument("--max-sites", type=int, default=0,
+                    help="Seeded random subsample of the de-duplicated MREs (0 = all). "
+                         "The hybrid host control needs this: the same libraries yield "
+                         "754k human sites against 29k viral ones, and an arm 26x the "
+                         "size of the one it controls costs hours of competitor runtime "
+                         "for no extra resolution. Applied after de-duplication, so the "
+                         "sample is over distinct MREs, and seeded so it is stable.")
     ap.add_argument("--methods", default="chimeric", choices=["chimeric", "other", "all"])
     ap.add_argument("--pubmed", default="",
                     help="Comma-separated PMIDs to keep. Used by the host control to "
@@ -140,6 +147,11 @@ def main() -> int:
     mre = df.sort_values("year").drop_duplicates(key, keep="first").reset_index(drop=True)
     print(f"{len(mre)} unique MREs, {mre.mirna_id.nunique()} viral miRNAs, "
           f"{mre.gene_name.nunique()} genes")
+
+    if args.max_sites and len(mre) > args.max_sites:
+        mre = (mre.sample(args.max_sites, random_state=0)
+                  .sort_index().reset_index(drop=True))
+        print(f"subsampled to {len(mre)} MREs (--max-sites, seed 0)")
 
     mat = read_mature(Path(args.mature), tuple(args.mirna_prefixes.split(",")))
     mre = mre.merge(mat, on="mirna_id", how="inner", suffixes=("", "_mb"))

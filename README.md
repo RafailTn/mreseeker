@@ -17,13 +17,21 @@ cell-line sets (SAEC, SUM159PT, HSPC, Kasumi-1), all on the original 50-nt windo
 `src/viral/` tests whether the CNN generalises to **virally encoded miRNAs** targeting human
 transcripts. The only prior evaluation of any model on this task, microT-CNN's, reports
 recall on positives with no negatives and no competing tool -- but its 2789 EBV/KSHV sites
-are published as a supplementary sheet, so the benchmark runs on that exact set. MRESeeker
-reaches twin AUC 0.63 overall and 0.72 on 3'UTR sites, against TargetScanCnn's 0.57/0.62 and
-seed matching's 0.52/0.55, and 0.60 on the seed-free subset where seed matching is at chance.
-On the same 2243 interactions a uniform-random predictor clears microT-CNN's reported recall
-at both of its thresholds, which is what reporting recall without negatives costs. A human
-host control and the raw TarBase v9 export separate curation from biology; see
-`src/viral/README.md`.
+are published as a supplementary sheet, so the benchmark runs on that exact set, and on the
+same 2243 interactions a uniform-random predictor clears microT-CNN's reported recall at
+both of its thresholds, which is what reporting recall without negatives costs. Scored on
+the **authors' own chimeric reads** (GSE101978) rather than on TarBase v9's rendering of
+them, MRESeeker reaches twin AUC 0.82 overall on KSHV miRNA sites with >=2 chimeric reads
+(0.85 3'UTR, 0.80 CDS, 0.78 seed-free) against 0.67 for TargetScanCnn, 0.56 for a 7mer seed
+rule and 0.49 for random. On human miRNAs from the *same* libraries, cells and protocol it
+scores 0.78, so viral miRNAs are if anything the easier case -- there is no viral deficit --
+and 20 of the 22 KSHV miRNAs are novel to its training seeds. Getting there required
+finding that TarBase v9's viral MRE coordinates miss the reads they came from by a median
+16.9 kb while agreeing on 86% of the interactions, which is why the same model scores 0.53
+on that export. A KSHV deletion mutant confirms the miRNA-to-site assignment end to end. A
+gene-level arm over EBV+KSHV pairs, where the question is only whether a gene is a target
+at all, separates far less well (AUROC 0.60 vs 0.56 and a validated 0.50 random floor);
+see `src/viral/README.md`.
 
 Data: miRBench (Gresova et al., 2025), built on the AGO2 chimeric eCLIP of
 Manakov et al. (2022).
@@ -135,7 +143,7 @@ src/cnn/              CNN inference (predict_cnn.py), duplex plots (plot_duplex.
 src/training/cnn/     CNN model + training/explain CLI, duplex decoder, Optuna search
 src/eqtl_analysis/    GTEx eQTL scoring with the CNN
 src/figures/          README benchmark panel (+ poster_style.py palette)
-src/viral/            viral-miRNA benchmark: microT-CNN's own set + TarBase v9 crawl
+src/viral/            viral-miRNA benchmark: qCLASH hybrids, microT-CNN's own set, TarBase v9
 cnn_checkpoints/      shipped CNN checkpoint
 data/                 eQTL fragment tables and the CNN-TP pair sets
 dependencies/cnn/     Pixi manifest

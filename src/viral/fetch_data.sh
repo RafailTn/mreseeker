@@ -59,4 +59,78 @@ else
   echo "  -> $SUPP"
 fi
 
+# --- the qCLASH hybrid arm ----------------------------------------------------
+# The least-processed form this evidence exists in: the authors' own chimeric-read calls,
+# upstream of TarBase's curation and of microT-CNN's Hyb+RNAup filtering. Nine `.hyb`
+# tables from GEO GSE101978 (Gay et al. 2018): three uninfected (UI), three wild-type KSHV
+# (WT) and three with a mutant lacking miR-K12-11/11* (D11). The last two groups are the
+# point -- see src/viral/hyb_sites.py for what they buy.
+#
+# ~241 MB. Downloaded data is untrusted, so it gets its own directory and nothing is run
+# from inside it.
+HYB="$ROOT/data/viral/hyb/kshv"
+mkdir -p "$HYB"
+hyb_names=(GSM2720017_UI_BR1 GSM2720018_UI_BR2 GSM2720019_UI_BR3
+           GSM2720020_WT_BR1 GSM2720021_WT_BR2 GSM2720022_WT_BR3
+           GSM2720023_D11_BR1 GSM2720024_D11_BR2 GSM2720025_D11_BR3)
+for n in "${hyb_names[@]}"; do
+  f="$HYB/$n.hyb.txt.gz"
+  if [[ -s "$f" ]]; then continue; fi
+  echo "-> GSE101978 $n"
+  gsm="${n%%_*}"
+  curl -fsSL --retry 3 -o "$f.tmp" \
+    "https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM2720nnn/$gsm/suppl/$n.hyb.txt.gz"
+  mv "$f.tmp" "$f"
+done
+nh=$(ls -1 "$HYB"/*.hyb.txt.gz 2>/dev/null | wc -l)
+echo "   qCLASH hybrids: $nh/9 files in $HYB"
+[[ "$nh" -eq 9 ]] || { echo "ERROR: expected 9 .hyb files, got $nh" >&2; exit 1; }
+# Format assertion, not a size check: 15 tab-separated fields and no header.
+# The `|| true` inside the group is load-bearing: awk exits after the first record, zcat
+# then dies of SIGPIPE, and under `set -o pipefail` that would abort the whole script.
+nf=$( { gzip -cd "$HYB/GSM2720020_WT_BR1.hyb.txt.gz" 2>/dev/null || true; } \
+      | awk -F'\t' 'NR==1{print NF; exit}')
+[[ "$nf" -ge 15 ]] || { echo "ERROR: .hyb has $nf fields, expected >=15" >&2; exit 1; }
+
+# --- the gene-level arm -------------------------------------------------------
+# Sheet-per-dataset hybrid tables from Ungerleider et al. 2021 (PLoS Pathog, PMID
+# 33956915): (miRNA, gene) pairs with hybrid counts, no coordinates. That is the evidence
+# shape the gene-level arm wants. Same Europe PMC route as the microT-CNN table above,
+# for the same reason.
+#
+# This is a SUBSTITUTE, and a lossy one. The arm was meant to run on VIRmiRNA/VIRmiRtar,
+# the only resource covering HCMV, HSV-1 and HIV-1. Every host of it is dead -- see the
+# "VIRmiRNA" trap in src/viral/README.md before spending any time looking for it.
+EBV="$ROOT/data/viral/hyb/ebv"
+mkdir -p "$EBV"
+if [ -s "$EBV/ppat.1009217.s015.xlsx" ]; then
+  echo "   have $EBV/ppat.1009217.s015.xlsx"
+else
+  echo "-> Ungerleider 2021 hybrid tables (Europe PMC, PMC8130916)"
+  tmp="$(mktemp -d)"
+  curl -fsSL -o "$tmp/supp.zip" \
+    "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC8130916/supplementaryFiles"
+  unzip -q -o -j "$tmp/supp.zip" "ppat.1009217.s015.xlsx" -d "$EBV"
+  rm -rf "$tmp"
+  [ -s "$EBV/ppat.1009217.s015.xlsx" ] || {
+    echo "ERROR: s015.xlsx not in the Europe PMC zip" >&2; exit 1; }
+fi
+
+# --- GENCODE annotation -------------------------------------------------------
+# Needed to lift the hybrids' transcript coordinates onto hg38 and to find 3'UTRs.
+# Asserted rather than downloaded, like the genome: it is already on this machine.
+GTF="${GENCODE_GTF:-/mnt/raid1/rafail/aluaca/ref/gencode.v47.primary_assembly.annotation.gtf.gz}"
+if [[ -s "$GTF" ]]; then
+  echo "   gencode: $GTF"
+else
+  cat >&2 <<MSG
+ERROR: no GENCODE GTF at
+  $GTF
+Set GENCODE_GTF, or fetch one:
+  curl -fL -o gencode.v47.primary_assembly.annotation.gtf.gz \\
+    https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_47/gencode.v47.primary_assembly.annotation.gtf.gz
+MSG
+  exit 1
+fi
+
 echo "OK"

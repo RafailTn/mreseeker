@@ -29,7 +29,11 @@ KEY = ["dataset", "stratum", "predictor"]
 METRICS = ["n_samples", "n_positive", "n_negative", "average_precision", "roc_auc",
            "twin_auc", "twin_p", "recall_at_0p5", "recall_at_0p7", "recall_at_youden",
            "recall_at_fpr10"]
-SETS = ["viral_twin", "viral_siteswap", "viral_provenance", "host_twin", "microt_twin"]
+# Imported rather than restated: a set added to the evaluation but forgotten here would
+# silently drop out of the regression check, which is the one place a shape change is
+# meant to be caught.
+sys.path.insert(0, str(HERE))
+from eval_viral import SETS  # noqa: E402
 
 
 def shapes() -> pd.DataFrame:

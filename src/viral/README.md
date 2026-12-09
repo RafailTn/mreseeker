@@ -102,27 +102,84 @@ Two things this makes visible that a single operating point hides:
 microT-CNN cannot be placed on this axis at all: with no negatives, its evaluation has no
 FPR, so "0.510 of interactions" names no point on any of these curves.
 
-### Curation, not the virus
+### The reason the TarBase arm looked flat: its coordinates are wrong
 
-| MRESeeker twin AUC | viral, curated | viral, raw | host, raw |
-| --- | ---: | ---: | ---: |
-| all | 0.631 | 0.530 | 0.549 |
-| 3'UTR | 0.719 | 0.699 | 0.520 (n=25) |
-| CDS | 0.617 | 0.525 | 0.550 |
+This supersedes the earlier reading of this benchmark. The first version of `src/viral/`
+concluded that MRESeeker was weak on viral CDS sites and that curation explained the gap.
+Going upstream to the authors' own chimeric reads shows the gap was not about curation,
+and not about viruses. It was a coordinate defect in TarBase v9.
 
-"Raw" is the unfiltered qCLASH export from TarBase v9 (8412 sites, 53 miRNAs); "curated" is
-microT-CNN's Hyb+RNAup filtering of the same experiments; "host" is human miRNAs from the
-same two qCLASH libraries (PMID 33956915, 29386283), built identically.
+`tarbase_vs_hyb.py` makes the comparison under the tightest possible control: **every**
+TarBase KSHV chimeric row comes from one publication, PMID 29386283 (Gay 2018), cell line
+TIVE-LTC — which *is* GEO GSE101978, the nine libraries `hyb_sites.py` parses. Same reads,
+same cells, two renderings.
 
-Read across: **3'UTR sites survive curation almost unchanged (0.72 vs 0.70) while CDS sites
-collapse without it (0.62 vs 0.53)**, and the host arm shows the raw-CDS weakness is not
-about viral miRNAs at all -- human miRNAs from the same libraries score the same 0.55. The
-canonical-site rate tracks this: 0.083 over the curated set against 0.028 over the raw
-export (shuffled-miRNA background 0.015). The raw CDS fraction is largely non-functional
-crosslinks, and the right conclusion about MRESeeker and viral miRNAs is the curated one.
+| question | answer |
+| --- | --- |
+| do they agree on the interactions? | **yes** — 86.3% of TarBase's (miRNA, gene) pairs and 92.9% of its genes are in the hybrid tables |
+| do they agree on the site position? | **no** — on pairs both list, 6.8% of TarBase MREs are within 50 nt of a chimeric footprint; median distance **16.9 kb**, 90th pct 99 kb |
+| do they agree on the region? | **no** — TarBase reads 59 : 1 CDS-to-3'UTR on those pairs, the reads underneath 2.7 : 1 |
 
-Caveat: the host 3'UTR arm has only 25 positives and is uninformative, so the 3'UTR
-comparison has no matched host control.
+TarBase finds the right gene and then places the binding site somewhere else inside it.
+The coordinates are real genomic positions — `gates.gene_containment` passes 8412/8412 —
+they are just not where the reads are. A 50-nt window centred 17 kb from the actual site
+is not a binding site, so a benchmark built on those coordinates measures nothing, and
+that is precisely what it measured: canonical-site rate 0.028 (the shuffled-miRNA
+background) and twin AUC 0.530 (chance).
+
+**Why the read-anchored placement is the one to believe**, with no model score involved:
+
+| | TarBase export | hybrid, read-anchored |
+| --- | ---: | ---: |
+| canonical seed-site rate | 0.028 | **0.148** |
+| enrichment over shuffled miRNAs | ~2× | **9.5×** |
+| site located by | TarBase's arithmetic against a reference we do not have | the read's own target half, matched base-for-base to the transcript |
+
+### What MRESeeker actually does on viral miRNAs
+
+Scored on the chimeric reads instead of on TarBase's rendering of them, the model is
+strong, and strongest where it should be:
+
+| MRESeeker twin AUC | hyb ≥2 reads | hyb, all | host hyb | microT-CNN curated | TarBase export |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| all | **0.815** | 0.806 | 0.776 | 0.631 | 0.530 |
+| 3'UTR | **0.852** | 0.822 | 0.792 | 0.719 | 0.699 |
+| CDS | **0.803** | 0.798 | 0.768 | 0.617 | 0.525 |
+| seed-free | **0.779** | 0.773 | 0.721 | 0.598 | — |
+| seed-novel | **0.811** | 0.802 | 0.803 | — | 0.530 |
+
+Three things follow, and the first two reverse the earlier conclusions:
+
+1. **There is no viral deficit.** Viral miRNAs (0.806) score *above* human miRNAs from the
+   same libraries, same cells, same protocol, same read-support rule (0.776). The question
+   this folder was built to ask has a clean answer: the model generalises to virally
+   encoded miRNAs.
+2. **There is no CDS deficit either.** CDS 0.798 against 3'UTR 0.822 — a real but small
+   gap, where TarBase's rendering showed 0.525 against 0.699.
+3. **The signal is not seed recall.** Seed-free sites reach 0.773 and seed-novel miRNAs
+   0.802; 20 of the 22 KSHV miRNAs are novel to the model's training repertoire, including
+   miR-K12-11, whose seed `TAATGCT` is absent from all 985 training seeds despite being the
+   textbook miR-155 mimic.
+
+Read-support raises every number slightly (≥2 reads beats all-hybrids on every stratum),
+which is the direction a real signal should move when the evidence gets stronger.
+
+Against the competitors, on the primary hybrid set (`kshv_hyb_min2_twin`, ≥2 reads):
+
+| stratum | n pairs | **MRESeeker** | TargetScanCnn | Seed7mer | Random |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| all | 21 754 | **0.815** [.807,.822] | 0.674 | 0.555 | 0.493 |
+| 3'UTR | 5 144 | **0.852** [.837,.865] | 0.688 | 0.570 | 0.481 |
+| CDS | 15 188 | **0.803** [.794,.812] | 0.668 | 0.550 | 0.496 |
+| seed-free | 18 138 | **0.779** [.771,.788] | 0.614 | 0.497 | 0.495 |
+| seed-novel | 20 952 | **0.811** [.803,.818] | 0.670 | 0.553 | 0.492 |
+| seed-shared | 802 | **0.923** [.895,.948] | 0.798 | 0.591 | 0.519 |
+
+The margin over TargetScanCnn is 0.14 and it survives every stratification; on the
+human-miRNA control from the same libraries it is narrower (0.776 vs 0.684), so the gap is
+wider on viral miRNAs than on host ones, not narrower. `Random` sits at 0.49–0.50 with
+`twin_p` > 0.05 on all three new twin sets, and `Seed7mer` collapses to 0.497 on seed-free
+sites — both floors behave.
 
 ## Run order
 
@@ -148,12 +205,38 @@ python3 src/viral/build_windows.py --sites data/viral/tarbase_host_sites.tsv \
 python3 src/viral/make_negatives.py --prefix host --only twin \
       --positives data/viral/host_positives.tsv --meta data/viral/host_meta.tsv
 
+# the hybrid arm: the authors' own chimeric-read calls, upstream of all curation.
+# Two read-support tiers out of one parse, plus the host control from the same libraries.
+python3 src/viral/hyb_sites.py --hyb 'data/viral/hyb/kshv/*.hyb.txt.gz' \
+      --mirna-prefixes kshv- --min-reads 1,2 \
+      --out data/viral/kshv_hyb_sites.tsv --host-out data/viral/hosthyb_sites.tsv
+for tier in '' _min2; do
+  python3 src/viral/build_windows.py --sites data/viral/kshv_hyb_sites$tier.tsv \
+        --mirna-prefixes kshv- \
+        --out data/viral/kshv_hyb${tier}_positives.tsv \
+        --meta data/viral/kshv_hyb${tier}_meta.tsv
+  python3 src/viral/make_negatives.py --prefix kshv_hyb$tier --only twin \
+        --positives data/viral/kshv_hyb${tier}_positives.tsv \
+        --meta data/viral/kshv_hyb${tier}_meta.tsv
+done
+python3 src/viral/build_windows.py --sites data/viral/hosthyb_sites.tsv \
+      --mirna-prefixes hsa- --max-sites 30000 \
+      --out data/viral/hosthyb_positives.tsv --meta data/viral/hosthyb_meta.tsv
+python3 src/viral/make_negatives.py --prefix hosthyb --only twin \
+      --positives data/viral/hosthyb_positives.tsv --meta data/viral/hosthyb_meta.tsv
+
+# the gene-level arm: is this gene a target of this miRNA at all?
+python3 src/viral/gene_pairs.py                               # -> data/viral/gene_pairs.tsv
+python3 src/viral/eval_transcript.py build                    # -> data/viral/genelevel.tsv
+
 /mnt/raid1/rafail/envs/mirbench/bin/python src/viral/eval_viral.py predict \
       TargetScanCnn_McGeary2019 Seed7mer Random
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 \
       src/viral/eval_viral.py predict MRESeeker
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 \
       src/viral/eval_viral.py score                           # -> results/viral_evaluation.csv
+pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 \
+      src/viral/eval_transcript.py score                      # -> results/viral_genelevel.csv
 python3 src/viral/panel_viral.py                              # -> results/figures/panel_viral.*
 ```
 
@@ -167,10 +250,15 @@ python3 src/viral/panel_viral.py                              # -> results/figur
 | `build_windows.py` | 50-nt windows in the repo's eval schema | `viral_positives.tsv`, `viral_meta.tsv` |
 | `make_negatives.py` | what should the positives be compared against? | `viral_{twin,siteswap,provenance}.tsv` |
 | `host_control_mirnas.txt` | — (the 22 human miRNAs of the control arm) | — |
+| `transcripts.py` | — (GENCODE transcript models: transcript↔genome, region labels, 3'UTR spans) | `data/viral/ref/transcripts_*.pkl` |
+| `hyb_sites.py` | what do the authors' own chimeric reads say, before any curation? | `kshv_hyb_sites{,_min2}.tsv`, `hosthyb_sites.tsv` |
+| `gene_pairs.py` | which (viral miRNA, gene) pairs are attested at all? | `data/viral/gene_pairs.tsv` |
+| `eval_transcript.py` | given a gene, is it a target of this miRNA? | `data/viral/genelevel.tsv`, `results/viral_genelevel.csv` |
+| `tarbase_vs_hyb.py` | does TarBase put the MRE where the reads are? | printed diagnostic |
 | `eval_viral.py` | how well does MRESeeker do, against whom, on which stratum? | `results/viral_evaluation.csv` |
 | `panel_viral.py` | the figure | `results/figures/panel_viral.*` |
 
-## The three evaluation sets
+## The evaluation sets
 
 | set | negative | what it measures |
 | --- | --- | --- |
@@ -194,7 +282,112 @@ the question the viral numbers cannot answer alone:
 Without this arm the headline is uninterpretable, so treat it as part of the benchmark
 rather than an extra.
 
+### The hybrid arm: the same evidence, before anyone curated it
+
+`kshv_hyb_twin` and `kshv_hyb_min2_twin` are built from the **authors' own chimeric-read
+calls** (GEO GSE101978, Gay et al. 2018) rather than from TarBase's export of them. Same
+experiment, three steps earlier in the pipeline. `hyb_sites.py` converts the `.hyb` tables
+to the same site schema `build_windows.py` already reads, so nothing downstream changes.
+
+That matters because the curation axis was previously two points and a host control. It is
+now a ladder, and the rungs differ only in how hard the filtering was:
+
+| site set | sites | CDS : 3'UTR | canonical-site rate | enrichment over shuffled |
+| --- | ---: | ---: | ---: | ---: |
+| `microt_twin` (Hyb + RNAup) | 2 747 | 6.3 : 1 | 0.083 | — |
+| `viral_twin` (TarBase export) | 8 411 | 34.6 : 1 | 0.028 | ~2× |
+| `kshv_hyb_min2` (≥2 reads) | 10 880 | 3.0 : 1 | 0.166 | **11.4×** |
+| `kshv_hyb` (every hybrid) | 26 526 | 2.3 : 1 | 0.148 | **9.5×** |
+| `hosthyb` (human miRNAs, same libraries) | 29 770 | 1.8 : 1 | 0.222 | **14.2×** |
+
+Two things in that table are worth saying out loud. **TarBase's export is the outlier, not
+the raw data**: at 35:1 CDS-to-3'UTR and a canonical-site rate of 0.028 — the
+shuffled-miRNA background — it looks nothing like the hybrid tables it was derived from,
+which sit at 2–3:1 and 0.15. And the hybrid sites pass the pairing gate by a wide margin
+(9.5–14.2× enrichment) where the TarBase viral set barely clears it. Whatever filtering
+produced the TarBase viral rows removed most of the 3'UTR sites and most of the canonical
+pairing along with them.
+
+`hosthyb` is subsampled to 30 000 sites (`build_windows.py --max-sites`, seed 0): the same
+libraries yield 754 477 human sites against 28 911 viral ones, and a control 26× the size
+of the arm it controls costs hours of competitor runtime for no extra resolution.
+
+**The knockout control.** Three of the nine libraries carry a KSHV mutant lacking
+miR-K12-11/11*. Its hybrids must vanish there and nowhere else, and they do:
+
+| | UI | WT | D11 |
+| --- | ---: | ---: | ---: |
+| `kshv-miR-K12-11-3p` | 16 | 6 481 | **10** |
+| `kshv-miR-K12-3-5p` | 11 | 13 094 | 7 456 |
+| `kshv-miR-K12-4-3p` | 15 | 10 967 | 3 868 |
+
+The deleted miRNA drops by 650× while its neighbours stay abundant. No shuffle or twin
+control can establish that the miRNA-to-site assignment is right; a deletion mutant can,
+and `hyb_sites.py` prints this table and fails loudly if it inverts.
+
+### The gene-level arm: is this gene a target at all?
+
+`eval_transcript.py` asks the question most published viral-miRNA evidence actually
+supports, and that none of the site-level sets can: given a gene and a miRNA, do they
+interact? The pair's score is the **best 50-nt window of its 3'UTR**. Positives are the
+attested (miRNA, gene) pairs from `gene_pairs.py`, best-attested first, capped at 40 per
+miRNA.
+
+The negatives carry two controls, and the arm is worthless without both.
+
+**3'UTR length.** A maximum over *N* windows grows with *N*, so unmatched negatives turn
+the task into a 3'UTR-length detector that even a random predictor wins. Each negative is
+drawn within 10% of its positive's 3'UTR length; realised medians are 2 458 nt against
+2 402 nt, 98 windows against 96. The residual within-set correlation between a pair's
+score and its window count is reported (`corr_score_nwindows`, ≈0.41) precisely because it
+is large: matching is what stops it becoming a class-level bias, so `Random`'s AUROC is
+reported as the check and must be ≈0.5. If it is not, the arm is void, not interesting.
+
+**Expression and AGO accessibility.** Decoys are drawn only from genes that are targets of
+*some other* viral miRNA in the same libraries (7 875 of them), not from all 19 467 genes
+with a 3'UTR. A gene never hit by any miRNA here may simply not be transcribed in these
+cells, and "is this gene expressed" is a far easier question than "does this miRNA bind
+it". This is the gene-level analogue of the twin construction: everything about the gene
+is held roughly constant and only the miRNA differs. `--decoy-pool all` reverts to the
+naive version if you want to measure how much easier it is.
+
+Both controls pass, so the arm reports:
+
+| AUROC | n pairs | **MRESeeker** | TargetScanCnn | Seed7mer | **Random** |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| all | 4 365 | **0.603** | 0.558 | 0.540 | **0.499** |
+| EBV | 2 894 | **0.614** | 0.565 | 0.543 | **0.505** |
+| KSHV | 1 471 | **0.580** | 0.544 | 0.534 | **0.487** |
+
+`Random` at 0.4990 is the length-matching gate, and it passes, so the arm is valid rather
+than void. Average precision tracks AUROC (0.633 / 0.557 / 0.523 / 0.499 at a 50% positive
+rate). The ordering is the same as at site level and MRESeeker again leads, but every
+number is far lower, and that is the honest reading of the task: asking "is this gene a
+target" from the best window of a 3'UTR throws away the one thing the model is good at,
+which is saying *where*. The gene-level question is also where the attested pairs are
+weakest — `gene_pairs.py` positives come from author-called tables with no coordinates, so
+a pair can be real while no 3'UTR window carries the site at all, since roughly three
+quarters of the hybrid footprints are outside the 3'UTR. Read this arm as coverage of
+non-site-level evidence, not as the headline.
+
 ## Things that will bite you
+
+**TarBase v9's viral MRE coordinates do not point at the reads.** This is the big one, and
+it cost this folder a wrong headline. Its *interactions* are good — 86% of its KSHV
+(miRNA, gene) pairs are in the source hybrid tables — but its *site positions* are not:
+on pairs both sources list, only 6.8% fall within 50 nt of a chimeric footprint of that
+miRNA in that gene, with a median miss of 16.9 kb. The coordinates are genuine genomic
+positions inside the correct gene, so `gene_containment` passes 8412/8412 and cannot catch
+this; what catches it is comparing against the reads (`tarbase_vs_hyb.py`). Any
+window-level benchmark built on them measures noise, and will look like a model failure.
+Use TarBase for interactions, the `.hyb` tables for coordinates.
+
+**Gene containment is a weak gate; it cannot see a 17 kb error.** It asks only whether the
+MRE lies inside its gene's GENCODE span, and genes are large. It is still worth running —
+it catches a wrong assembly, chromosome naming or coordinate base — but passing it does
+not mean the coordinates are right. The checks that actually caught the problem were the
+canonical-site rate against the shuffled background (0.028 vs 0.015 — barely above it) and
+the direct read comparison.
 
 **TarBase spells the viral chimeric method `qCLASH`, not `CLASH`.** A census over eight
 viral miRNAs returned exactly `{PAR-CLIP: 468, qCLASH: 77}`. Filtering on `"CLASH"` — which
@@ -247,6 +440,48 @@ a 50-nt window (shuffled miRNAs: 0.016). Viral qCLASH sites are far more non-can
 still, ~0.03 true against ~0.011 shuffled. A 60% floor — which looks reasonable — rejects
 a perfectly correct build. `gates.py` therefore tests coordinates by **gene containment**
 (hard, against GENCODE) and the pairing by **enrichment over shuffled miRNAs**.
+
+**The `.hyb` reference coordinates are 1-based but no longer correct.** The authors'
+hybrid tables place the target half of each chimeric read on a transcript, against an
+Ensembl release we no longer have. Base 1 beats base 0 on concordance by 0.398 to 0.003 —
+so the convention is settled — but only **37.5%** of target halves sit at the stated
+position in GENCODE v47, with offsets scattered well past ±50 nt, because transcript 5'
+ends moved between releases. The same halves are findable *somewhere* in the v47
+transcript **94.9%** of the time. `hyb_sites.py` therefore re-anchors every site by
+searching for the read's own target half and uses the stated coordinate only to break ties
+among repeated matches. Trusting the coordinate would have silently thrown away ~60% of
+the data and mislocated much of the rest.
+
+**The `.hyb` miRNA names predate the `-5p`/`-3p` convention and carry no accession.** They
+read `kshv-miR-K12-12*`, while `build_windows.py` joins miRBase on MIMAT. Do not map them
+by name: the legacy `miR-X` / `miR-X*` split does not reliably correspond to `-5p`/`-3p`,
+and getting the arm wrong gets the **seed** wrong, which is the quantity the whole
+seed-novelty stratification rests on. `hyb_sites.py` resolves them **by sequence** instead,
+matching the sequenced miRNA half against miRBase v22.1 matures. The read-id suffix
+(`6008_59`) is the number of collapsed identical reads — free read support.
+
+**About 12% of the hybrids' ENSTs have been retired** since the authors' reference. That is
+reported as a retention rate rather than absorbed quietly, because a low rate would bias
+the site set toward whatever annotation survived.
+
+**VIRmiRNA is gone — do not spend time looking for it.** It is the only resource with
+experimentally supported targets for **HCMV, HSV-1 and HIV-1**, so it is the obvious thing
+to reach for, and every route is dead: `crdd.osdd.net` (14.139.234.84) and
+`bioinfo.imtech.res.in` (14.139.234.92) resolve in DNS and refuse the connection,
+`webs.iiitd.edu.in/raghava/virmirna` 404s, the download is a POST to a dead
+`download_data.php`, the Internet Archive has the page but not the `vmt.tsv` payload,
+Europe PMC mirrors no supplementary file for PMC4224276, and ViRBase v3.0 — which
+re-publishes VIRmiRNA — answers 416 or redirect-loops on every path. The gene-level arm
+therefore runs on Ungerleider's reachable hybrid tables, which cost it HCMV, HSV-1 and
+HIV-1 coverage. **No reachable dataset currently answers whether this model generalises
+beyond gammaherpesviruses.**
+
+**Max-over-windows needs length-matched negatives or it is a 3'UTR-length detector.** The
+gene-level arm scores every window of a 3'UTR and takes the best, and that maximum grows
+with the number of windows. `eval_transcript.py` matches each negative gene's 3'UTR length
+to its positive's within 10% (realised: medians 2458 vs 2414 nt) and reports `Random`'s
+AUROC as the check. If `Random` is not ≈0.5, the arm's numbers are about length, not
+binding, and must be voided rather than published.
 
 **`micro_tscore` is a DIANA-microT prediction, not evidence.** It is carried through the
 site table for reference and must never enter site selection, or the benchmark becomes
