@@ -26,7 +26,7 @@ Reporting (1) without (2) would be actively misleading, so both always run.
         --eqtl data/GTEx_..._pip_gt_0_9_..._merged_with_miRBench_fragments.tsv \
         --top-mirnas results/gtex_mirna_expression/top100_by_subtissue.tsv \
         --mirna-seqs data/mirbase_mature_hg38.tsv \
-        --checkpoint cnn_checkpoints/cnn_branches_mirbind_embed16_restruct.pt \
+        --checkpoint cnn_checkpoints/mreseeker.pt \
         --annotated results/eqtl_duplex/eqtl_annotated_pip_gt_0_9.tsv \
         -o results/eqtl_duplex/repertoire_diagnostic_pip_gt_0_9
 """

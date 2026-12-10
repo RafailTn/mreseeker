@@ -1,4 +1,4 @@
-# MREseeker (CNN)
+# MRESeeker (CNN)
 
 Predict whether a microRNA binds a candidate target site (MRE) on an mRNA, with a
 **sequence CNN** that reads the raw miRNA and MRE sequences (~0.91 average
@@ -42,7 +42,7 @@ Each example first enters it with `pixi shell`, then runs the script.
 
 ```bash
 pixi shell --manifest-path dependencies/cnn/pixi.toml
-python3 src/cnn/predict_cnn.py --checkpoint cnn_checkpoints/cnn_branches_mirbind_embed16_restruct.pt --input pairs.tsv -o predictions.tsv --mre-col mre_sequence --mirna-col mirna_sequence
+python3 src/cnn/predict_cnn.py --checkpoint cnn_checkpoints/mreseeker.pt --input pairs.tsv -o predictions.tsv --mre-col mre_sequence --mirna-col mirna_sequence
 ```
 
 - Input is a TSV with one MRE and one miRNA sequence per row; no `label` needed.
@@ -55,7 +55,7 @@ python3 src/cnn/predict_cnn.py --checkpoint cnn_checkpoints/cnn_branches_mirbind
 
 ```bash
 pixi shell --manifest-path dependencies/cnn/pixi.toml
-python3 src/training/cnn/cnn_branches_mirbind.py train --train train.tsv --val val.tsv --test test.tsv leftout.tsv --mre-col gene --mirna-col noncodingRNA --family-col noncodingRNA_fam --epochs 40 --batch-size 256 --lr 1e-3 --out cnn_checkpoints/cnn_mirbind.pt
+python3 src/training/cnn/cnn_branches_mreseeker.py train --train train.tsv --val val.tsv --test test.tsv leftout.tsv --mre-col gene --mirna-col noncodingRNA --family-col noncodingRNA_fam --epochs 40 --batch-size 256 --lr 1e-3 --out cnn_checkpoints/cnn_mreseeker.pt
 ```
 
 - `--folds K` — stratified group k-fold by miRNA family, writes `*_fold{1..K}.pt`.
@@ -71,10 +71,10 @@ Scoring a labelled file (a `label` column) prints metrics. Every subcommand defa
 ```bash
 pixi shell --manifest-path dependencies/cnn/pixi.toml
 # single checkpoint
-python3 src/training/cnn/cnn_branches_mirbind.py predict --checkpoint cnn_checkpoints/cnn_mirbind.pt --input test.tsv --output test_pred.tsv --mre-col gene --mirna-col noncodingRNA [--error-dump errors.tsv]
+python3 src/training/cnn/cnn_branches_mreseeker.py predict --checkpoint cnn_checkpoints/cnn_mreseeker.pt --input test.tsv --output test_pred.tsv --mre-col gene --mirna-col noncodingRNA [--error-dump errors.tsv]
 
 # average of k-fold checkpoints over several test sets
-python3 src/training/cnn/cnn_branches_mirbind.py predict-ensemble --checkpoints cnn_checkpoints/cnn_mirbind_fold*.pt --inputs test.tsv leftout.tsv --output-dir predictions --mre-col gene --mirna-col noncodingRNA
+python3 src/training/cnn/cnn_branches_mreseeker.py predict-ensemble --checkpoints cnn_checkpoints/cnn_mreseeker_fold*.pt --inputs test.tsv leftout.tsv --output-dir predictions --mre-col gene --mirna-col noncodingRNA
 ```
 
 ### Explain: which bases pair, and what kind of site
@@ -85,8 +85,8 @@ bulge-tolerant alignment through the matrix (`src/training/cnn/duplex_decode.py`
 steered by the attribution (`--duplex-lambda`, 0 = sequence-only duplex).
 
 ```bash
-python3 src/training/cnn/cnn_branches_mirbind.py explain \
-    --checkpoint cnn_checkpoints/cnn_branches_mirbind_embed16_restruct.pt \
+python3 src/training/cnn/cnn_branches_mreseeker.py explain \
+    --checkpoint cnn_checkpoints/mreseeker.pt \
     --input pairs.tsv --output explain.tsv --mre-col gene --mirna-col noncodingRNA \
     --duplex --duplex-report duplex.txt --report-top 50 --dump-matrix attr.npz
 python3 src/cnn/plot_duplex.py --explain explain.tsv --npz attr.npz --out-dir duplex_png --top 6
@@ -114,7 +114,7 @@ On low-scoring pairs the attribution is diffuse and the decoded duplex is mostly
 
 ```bash
 pixi shell --manifest-path dependencies/cnn/pixi.toml
-python3 src/training/cnn/optuna_cnn_mirbind.py --train train.tsv --val val.tsv --mre-col gene --mirna-col noncodingRNA --trials 50 --epochs 30 --ckpt-dir optuna_ckpts --storage optuna_mirbind.db
+python3 src/training/cnn/optuna_cnn_mreseeker.py --train train.tsv --val val.tsv --mre-col gene --mirna-col noncodingRNA --trials 50 --epochs 30 --ckpt-dir optuna_ckpts --storage optuna_mreseeker.db
 ```
 
 Maximises validation AUPRC (TPE sampler, median pruner). Every checkpoint it
@@ -171,7 +171,7 @@ architecture with EMA; Manakov train minus chr2, validation on chr2, 30 epochs, 
 ```bash
 export MRESEEKER_MRE_LEN=300          # 150 / 225 / 300
 D=data/mre300; COL=gene300
-python3 src/training/cnn/cnn_branches_mirbind.py train \
+python3 src/training/cnn/cnn_branches_mreseeker.py train \
     --train $D/manakov_train_nochr2.tsv --val $D/manakov_val_chr2.tsv \
     --mre-col $COL --mirna-col noncodingRNA --family-col noncodingRNA_fam \
     --epochs 30 --patience 6 --batch-size 256 --lr 1e-3 \

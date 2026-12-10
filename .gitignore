@@ -13,7 +13,7 @@ __pycache__/
 # Training writes to cnn_checkpoints/ and optuna writes trial_<n>.pt under
 # --ckpt-dir; the one shipped checkpoint stays tracked.
 *.pt
-!cnn_checkpoints/cnn_branches_mirbind_embed16_restruct.pt
+!cnn_checkpoints/mreseeker.pt
 # `models/` matches a directory of that name at any depth, so it also caught
 # models_gluon_catboost/models/. The deployment clone is the one predictor that
 # ships, so it is re-included explicitly - the directory first, because git
@@ -25,7 +25,7 @@ models/
 # ── Run artefacts ─────────────────────────────────────────────────────────
 *.db
 wandb/
-best_hparams_mirbind.json
+best_hparams_mreseeker.json
 
 # Dataset tokenisation caches written next to each input TSV.
 *.cnncache.npz

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Collect the CNN true-positive (MRE, miRNA) pairs that an eQTL actually sits on,
-as the input for `cnn_branches_mirbind.py explain --duplex` (whose output feeds
+as the input for `cnn_branches_mreseeker.py explain --duplex` (whose output feeds
 filter_eqtls_by_interaction.py).
 
 Only pairs present in the merged GTEx-eQTL x miRBench fragment files can ever

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Optuna hyperparameter search for MiRBindCNN.
+Optuna hyperparameter search for MRESeekerCNN.
 
 Maximises validation AUPRC.  Uses MedianPruner to cut unpromising trials.
 The study is persisted to a SQLite file so it can be resumed.
@@ -8,29 +8,29 @@ The study is persisted to a SQLite file so it can be resumed.
 Usage
 -----
     # explicit val file
-    python optuna_cnn_mirbind.py \\
+    python optuna_cnn_mreseeker.py \\
         --train data/train.csv --val data/val.csv \\
         --trials 100 --epochs 25 \\
-        --study-name mirbind_search --storage optuna_mirbind.db
+        --study-name mreseeker_search --storage optuna_mreseeker.db
 
     # auto val split via StratifiedGroupKFold
-    python optuna_cnn_mirbind.py \\
+    python optuna_cnn_mreseeker.py \\
         --train data/train.csv \\
         --family-col noncodingRNA_fam --val-folds 5 --val-fold 0 \\
         --trials 100 --epochs 25 \\
-        --study-name mirbind_search --storage optuna_mirbind.db
+        --study-name mreseeker_search --storage optuna_mreseeker.db
 
     # resume
-    python optuna_cnn_mirbind.py \\
+    python optuna_cnn_mreseeker.py \\
         --train data/train.csv --val data/val.csv \\
         --trials 50 \\
-        --study-name mirbind_search --storage optuna_mirbind.db
+        --study-name mreseeker_search --storage optuna_mreseeker.db
 
     # time-based stopping
-    python optuna_cnn_mirbind.py \\
+    python optuna_cnn_mreseeker.py \\
         --train data/train.csv --val data/val.csv \\
         --timeout 3600 \\
-        --study-name mirbind_search --storage optuna_mirbind.db
+        --study-name mreseeker_search --storage optuna_mreseeker.db
 """
 
 from __future__ import annotations
@@ -55,9 +55,9 @@ from optuna.samplers import TPESampler
 from sklearn.model_selection import StratifiedGroupKFold
 
 sys.path.insert(0, str(Path(__file__).parent))
-from cnn_branches_mirbind import (
+from cnn_branches_mreseeker import (
     MiRNAInteractionDataset,
-    MiRBindCNN,
+    MRESeekerCNN,
     _make_loader,
     _read_table,
     evaluate,
@@ -70,7 +70,7 @@ from cnn_branches_mirbind import (
 
 def _train_trial(
     trial: optuna.Trial,
-    model: MiRBindCNN,
+    model: MRESeekerCNN,
     train_loader: DataLoader,
     val_loader: DataLoader,
     train_ds: MiRNAInteractionDataset,
@@ -202,7 +202,7 @@ def make_objective(
     seq_pool:         str   = "gem",
 ):
     def objective(trial: optuna.Trial) -> float:
-        # ── Sequence branch (2D miRBind CNN) ──────────────────────────────
+        # ── Sequence branch (2D miRBind-style CNN) ──────────────────────────────
         seq_filters  = trial.suggest_categorical("seq_filters",  [32, 64, 128])
         seq_dim      = trial.suggest_categorical("seq_dim",      [64, 128, 256])
         seq_dropout  = trial.suggest_float("seq_dropout", 0.1, 0.5)
@@ -248,7 +248,7 @@ def make_objective(
             seq_pool=seq_pool,
         )
 
-        model = MiRBindCNN(**model_args).to(device)
+        model = MRESeekerCNN(**model_args).to(device)
 
         # persistent_workers=False: this objective rebuilds loaders every trial,
         # and pruned trials abandon them mid-iteration.  Persistent workers would
@@ -303,7 +303,7 @@ def _load_and_test(
     print(f"\n{'='*60}")
     print(f"Loading best checkpoint: {ckpt_path}")
     ckpt  = torch.load(ckpt_path, map_location=device, weights_only=False)
-    model = MiRBindCNN(**ckpt["model_args"]).to(device)
+    model = MRESeekerCNN(**ckpt["model_args"]).to(device)
     model.load_state_dict(ckpt["model_state"])
     model.eval()
     print(f"  trial={ckpt['trial']}  val_auprc={ckpt['val_auprc']:.4f}")
@@ -336,7 +336,7 @@ def _load_and_test(
 
 def main() -> int:
     p = argparse.ArgumentParser(
-        description="Optuna search for MiRBindCNN — maximises val AUPRC.",
+        description="Optuna search for MRESeekerCNN — maximises val AUPRC.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--train",       required=True,  help="Training CSV/TSV")
@@ -358,15 +358,15 @@ def main() -> int:
                    help="Epochs per trial.")
     p.add_argument("--patience",    type=int,   default=7,
                    help="Per-trial early stopping patience. 0 = disabled.")
-    p.add_argument("--study-name",  default="mirbind_auprc", dest="study_name")
-    p.add_argument("--storage",     default="optuna_mirbind.db",
+    p.add_argument("--study-name",  default="mreseeker_auprc", dest="study_name")
+    p.add_argument("--storage",     default="optuna_mreseeker.db",
                    help="SQLite file for persistent study.")
     p.add_argument("--num-workers", type=int,   default=8,  dest="num_workers")
     p.add_argument("--no-cache",    action="store_true", dest="no_cache",
                    help="Disable the preprocessing .cnncache.npz sidecar files.")
     p.add_argument("--device",
                    default="cuda" if torch.cuda.is_available() else "cpu")
-    p.add_argument("--best-out",    default="best_hparams_mirbind.json", dest="best_out",
+    p.add_argument("--best-out",    default="best_hparams_mreseeker.json", dest="best_out",
                    help="JSON file for best hyperparameters.")
     p.add_argument("--startup-trials", type=int, default=10, dest="startup_trials",
                    help="Random trials before TPE kicks in.")

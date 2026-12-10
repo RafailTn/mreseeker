@@ -27,16 +27,16 @@ Required:
 
 Usage
 -----
-  python cnn_branches_mirbind.py train \\
+  python cnn_branches_mreseeker.py train \\
       --train data/train.csv --val data/val.csv \\
-      --out checkpoints/cnn_mirbind.pt --epochs 40
+      --out checkpoints/cnn_mreseeker.pt --epochs 40
 
-  python cnn_branches_mirbind.py predict \\
-      --checkpoint checkpoints/cnn_mirbind.pt \\
+  python cnn_branches_mreseeker.py predict \\
+      --checkpoint checkpoints/cnn_mreseeker.pt \\
       --input data/test.csv --output predictions.tsv
 
-  python cnn_branches_mirbind.py predict-ensemble \\
-      --checkpoints checkpoints/cnn_mirbind_fold*.pt \\
+  python cnn_branches_mreseeker.py predict-ensemble \\
+      --checkpoints checkpoints/cnn_mreseeker_fold*.pt \\
       --inputs data/test1.csv data/test2.csv \\
       --output-dir predictions/
 """
@@ -74,7 +74,7 @@ except ImportError:
 
 # Shared binding-type classifier (one definition across training undersampling
 # and error_analysis.py).  Imported flat when run as a script from cnn/,
-# package-style when imported as cnn.cnn_branches_mirbind.
+# package-style when imported as cnn.cnn_branches_mreseeker.
 try:
     import binding_types as _bt
     import duplex_decode as _dd
@@ -380,7 +380,10 @@ def _set_global_seed(seed: int, deterministic: bool = False) -> None:
 
 
 def _read_table(path: str | Path) -> pd.DataFrame:
-    sep = "\t" if str(path).endswith(".tsv") else ","
+    # .tsv.gz counts as TSV: pandas decompresses by extension, so without this a gzipped
+    # TSV was read with sep="," and collapsed into a single column — a KeyError on the
+    # first real column rather than anything that points at the separator.
+    sep = "\t" if str(path).endswith((".tsv", ".tsv.gz")) else ","
     return pd.read_csv(path, sep=sep)
 
 
@@ -737,7 +740,7 @@ class MiRNAInteractionDataset(Dataset):
 # ---------------------------------------------------------------------------
 
 # Activation factory for the 2D sequence branch (conv + dense blocks). The
-# vector branches keep their own GELU; only the miRBind branch is tunable here.
+# vector branches keep their own GELU; only the 2D sequence branch is tunable here.
 _ACTIVATIONS = {
     "leaky_relu": lambda: nn.LeakyReLU(0.1, inplace=True),
     "relu":       lambda: nn.ReLU(inplace=True),
@@ -916,7 +919,137 @@ class MultiStatPool2d(nn.Module):
         return torch.cat([mx, mean, summ], dim=1)                 # (B, 3C)
 
 
-class MiRBindSeqBranch(nn.Module):
+class DistanceBias(nn.Module):
+    """Learned attention bias b(d) per head, from the signed distance to the window edge.
+
+    The alternative to fixed distance bins: a small MLP on [sign(d), log1p|d|, their product],
+    so resolution is fine next to the window and coarse far away, and the two sides of the
+    window may behave differently. Initialised to *decay* with |d| (``init_decay``) so an
+    untrained context branch reads mostly nearby sequence and training phases the rest in,
+    instead of starting flat and latching onto distant content before the centre is learnt.
+    """
+
+    def __init__(self, n_heads: int, hidden: int = 16, init_decay: bool = True) -> None:
+        super().__init__()
+        self.net = nn.Sequential(nn.Linear(3, hidden), nn.Tanh(), nn.Linear(hidden, n_heads))
+        if init_decay:
+            with torch.no_grad():
+                for lin in (self.net[0], self.net[2]):
+                    lin.weight.zero_(); lin.bias.zero_()
+                self.net[0].weight[:, 1] = 0.5          # hidden = tanh(0.5 * log1p|d|)
+                self.net[2].weight.fill_(-4.0 / hidden)  # b = -4 * tanh(0.5 * log1p|d|)
+
+    def forward(self, d: torch.Tensor) -> torch.Tensor:
+        # d: (W,) signed nt distance -> (W, n_heads)
+        ld = torch.log1p(d.abs())
+        sg = torch.sign(d)
+        return self.net(torch.stack([sg, ld, ld * sg], dim=-1))
+
+
+class AnchoredContextReadout(nn.Module):
+    """Centre-anchored readout: pool the labelled window, attend to the context around it.
+
+    Replaces the global pool when the input is a long 3'UTR window. The conv stack still runs
+    over the whole input, but only the columns overlapping the central ``win_len`` nt reach the
+    head directly, so the label stays about the centre. Everything outside is summarised by a
+    single-query attention — the query comes from the pooled centre, which is miRNA-specific, so
+    the *same* context sequence is weighted differently for two different miRNAs. That is the one
+    thing a twin pair (identical window, identical context, different miRNA) can differ by, and
+    what a precomputed site count cannot express.
+
+    Cost is O(W) per sample, not O(W^2): there is one query, not self-attention.
+
+    ctx_mode:
+      "attn"   query-dependent attention + learned distance bias   (the full branch)
+      "kernel" learned distance weighting only, content-independent (ablation: is content needed?)
+      "none"   no context at all, just the anchored centre         (ablation: does anchoring alone do it?)
+    """
+
+    def __init__(self, n_filters: int, out_dim: int, in_len: int, win_len: int,
+                 n_pool_blocks: int, ctx_mode: str = "attn", n_heads: int = 4,
+                 init_decay: bool = True, ctx_min_d: int = 0) -> None:
+        super().__init__()
+        if ctx_mode not in ("attn", "kernel", "none"):
+            raise ValueError(f"ctx_mode must be 'attn', 'kernel' or 'none', got {ctx_mode!r}")
+        if win_len > in_len:
+            raise ValueError(f"win_len ({win_len}) must not exceed the input length ({in_len}).")
+        self.ctx_mode = ctx_mode
+        self.n_heads = n_heads
+        self.dh = max(8, n_filters // n_heads)
+        stride = 2 ** n_pool_blocks                      # nt per feature column
+        self.n_cols = in_len // stride
+        half = (in_len - win_len) // 2                   # window starts here (build_ctx.py)
+        lo, hi = half, half + win_len                    # window spans [lo, hi) nt
+        j = torch.arange(self.n_cols)
+        c0, c1 = j * stride, (j + 1) * stride            # column covers [c0, c1) nt
+        win = (c1 > lo) & (c0 < hi)                      # any overlap with the window
+        d = torch.where(c1 <= lo, -(lo - c1 + 1).float(),
+                        torch.where(c0 >= hi, (c0 - hi + 1).float(), torch.zeros(self.n_cols)))
+        # ctx_min_d > 0 leaves a dead zone: columns within that many nt of the window are read by
+        # NEITHER pathway. The point is that a context column's receptive field overlaps the window
+        # itself (the nearest one starts 5 nt out), so with ctx_min_d=0 part of the context branch's
+        # gain could be a second look at the labelled window rather than distant context. Setting it
+        # past the measured receptive field (~120 nt) leaves only sequence the centre cannot reach.
+        ctx = (~win) & (d.abs() > float(ctx_min_d))
+        if ctx_mode != "none" and not bool(ctx.any()):
+            raise ValueError(f"ctx_min_d={ctx_min_d} leaves no context column at in_len={in_len}")
+        self.ctx_min_d = int(ctx_min_d)
+        self.register_buffer("win_cols", win, persistent=False)
+        self.register_buffer("ctx_cols", ctx, persistent=False)
+        self.register_buffer("col_d", d, persistent=False)
+        if ctx_mode != "none":
+            self.bias = DistanceBias(n_heads, init_decay=init_decay)
+            self.v = nn.Linear(n_filters, n_heads * self.dh)
+            if ctx_mode == "attn":
+                self.q = nn.Linear(2 * n_filters, n_heads * self.dh)
+                self.k = nn.Linear(n_filters, n_heads * self.dh)
+        wide = 2 * n_filters + (0 if ctx_mode == "none" else n_heads * self.dh)
+        self.proj = nn.Linear(wide, out_dim)
+
+    def forward(self, h: torch.Tensor,
+                mask: Optional[torch.Tensor] = None) -> torch.Tensor:
+        # h: (B, C, H', W'); mask: (B, 1, H', W') of real-vs-pad cells
+        B, C, H, W = h.shape
+        if W != self.n_cols:
+            raise RuntimeError(
+                f"anchored readout expects {self.n_cols} feature columns (input length / "
+                f"2**n_pool_blocks) but the conv stack produced {W}.")
+        hp = h.amax(dim=2)                                     # (B, C, W) over miRNA offsets
+        if mask is None:
+            valid = torch.ones(B, W, dtype=torch.bool, device=h.device)
+        else:
+            valid = F.adaptive_max_pool2d(mask, (H, W)).amax(dim=2)[:, 0] > 0
+
+        w = self.win_cols
+        hw, vw = hp[:, :, w], valid[:, w].unsqueeze(1).to(hp.dtype)
+        loc_mean = (hw * vw).sum(-1) / vw.sum(-1).clamp(min=1.0)
+        loc_max = (hw + (vw - 1.0) * 1e4).amax(-1)             # -1e4 on pad, finite
+        local = torch.cat([loc_mean, loc_max], dim=1)          # (B, 2C)
+
+        if self.ctx_mode == "none":
+            return self.proj(local)
+
+        c = self.ctx_cols
+        hc = hp[:, :, c].transpose(1, 2)                       # (B, Wc, C)
+        vc = valid[:, c]                                       # (B, Wc)
+        b = self.bias(self.col_d[c])                           # (Wc, n_heads)
+        v = self.v(hc).view(B, -1, self.n_heads, self.dh)
+        if self.ctx_mode == "attn":
+            q = self.q(local).view(B, 1, self.n_heads, self.dh)
+            k = self.k(hc).view(B, -1, self.n_heads, self.dh)
+            sc = (q * k).sum(-1) / math.sqrt(self.dh) + b.unsqueeze(0)
+        else:
+            sc = b.unsqueeze(0).expand(B, -1, -1)
+        # -1e4 rather than -inf: a UTR shorter than the context window can leave no valid
+        # column at all, and an all--inf row would softmax to NaN. Such rows get ctx = 0.
+        sc = sc.masked_fill(~vc.unsqueeze(-1), -1e4)
+        a = sc.softmax(dim=1)
+        ctx = (a.unsqueeze(-1) * v).sum(1).reshape(B, self.n_heads * self.dh)
+        ctx = ctx * vc.any(dim=1)[:, None].to(ctx.dtype)
+        return self.proj(torch.cat([local, ctx], dim=1))
+
+
+class MRESeekerSeqBranch(nn.Module):
     """miRBind-style sequence branch.
 
     Takes the 2D WC-complementarity matrix (B, 1, MAX_MIRNA, MRE_LEN) and
@@ -945,6 +1078,13 @@ class MiRBindSeqBranch(nn.Module):
         n_pool_blocks: int = 4,
         block_pool: str = "max",
         activation: str = "leaky_relu",
+        readout:    str = "global",
+        in_len:     int = 0,
+        win_len:    int = 50,
+        ctx_mode:   str = "none",
+        ctx_heads:  int = 4,
+        ctx_init_decay: bool = True,
+        ctx_min_d: int = 0,
     ) -> None:
         super().__init__()
         if n_pool_blocks > n_conv_blocks:
@@ -965,6 +1105,27 @@ class MiRBindSeqBranch(nn.Module):
                 block_pool=block_pool, activation=activation))
             ch = n_filters
         self.conv_blocks = nn.Sequential(*conv_blocks)
+
+        # "anchored" swaps the global pool for a centre-anchored readout; "global" is the
+        # original behaviour and builds no extra module, so old checkpoints are unaffected.
+        if readout not in ("global", "anchored"):
+            raise ValueError(f"readout must be 'global' or 'anchored', got {readout!r}")
+        self.readout = readout
+        if readout == "anchored":
+            if in_len <= 0:
+                raise ValueError("readout='anchored' needs in_len (the input length in nt).")
+            self.global_pool = None
+            self.anchored = AnchoredContextReadout(
+                n_filters, n_filters, in_len=in_len, win_len=win_len,
+                n_pool_blocks=n_pool_blocks, ctx_mode=ctx_mode, n_heads=ctx_heads,
+                init_decay=ctx_init_decay, ctx_min_d=ctx_min_d)
+            pooled_dim = n_filters
+            hidden = max(n_filters * 2, out_dim)
+            self.dense = nn.Sequential(
+                DenseBlock(pooled_dim, hidden, dropout=dropout, activation=activation),
+                DenseBlock(hidden,    out_dim, dropout=dropout, activation=activation),
+            )
+            return
 
         if pool == "gem":
             self.global_pool: nn.Module = GeM2d()
@@ -989,6 +1150,8 @@ class MiRBindSeqBranch(nn.Module):
                 mask: Optional[torch.Tensor] = None) -> torch.Tensor:
         # x: (B, C_pair, MAX_MIRNA, MRE_LEN); mask: (B, 1, MAX_MIRNA, MRE_LEN)
         h = self.conv_blocks(x)                # (B, n_filters, H', W')
+        if self.readout == "anchored":
+            return self.dense(self.anchored(h, mask))
         if isinstance(self.global_pool, MultiStatPool2d):
             # Downsample the validity mask to the (pooled) feature-map size so the
             # pool ignores padding-derived cells; a cell is valid if any input cell
@@ -1004,21 +1167,21 @@ class MiRBindSeqBranch(nn.Module):
 # Main model
 # ---------------------------------------------------------------------------
 
-class MiRBindCNN(nn.Module):
+class MRESeekerCNN(nn.Module):
     """Single-branch CNN with a miRBind-style 2D sequence branch.
 
-    Sequence branch (miRBind)
+    Sequence branch (miRBind-style)
         2D WC-complementarity matrix → 6 Conv2d blocks → dense → seq_dim
         embedding, fed directly into the classifier head.
 
     Parameters
     ----------
     seq_filters : int
-        Number of 2D conv filters in the miRBind sequence branch.
+        Number of 2D conv filters in the 2D sequence branch.
     seq_dim : int
         Output embedding size of the sequence branch (after dense layers).
     seq_dropout : float
-        Dropout inside the miRBind 2D CNN blocks and the classifier head.
+        Dropout inside the 2D CNN blocks and the classifier head.
     pair_random_init : bool
         Start the learnable pairing table from pure noise instead of its chemistry
         priors — for "dinuc" that drops both the channel-0 strength prior and the
@@ -1074,6 +1237,12 @@ class MiRBindCNN(nn.Module):
         n_pool_blocks:    int   = 4,
         block_pool:       str   = "max",
         activation:       str   = "leaky_relu",
+        readout:          str   = "global",
+        win_len:          int   = 50,
+        ctx_mode:         str   = "none",
+        ctx_heads:        int   = 4,
+        ctx_init_decay:   bool  = True,
+        ctx_min_d:        int   = 0,
     ) -> None:
         super().__init__()
 
@@ -1185,12 +1354,17 @@ class MiRBindCNN(nn.Module):
         self.seq_cons_channels = self.seq_cons_mode != "none"
         n_pair_ch += {"none": 0, "mre": 1, "both": 2}[self.seq_cons_mode]
 
-        # ── miRBind 2D sequence branch ───────────────────────────────────────
-        self.seq_branch = MiRBindSeqBranch(
+        # ── 2D sequence branch (miRBind-style) ─────────────────────────────────────
+        # in_len is MRE_LEN, which _load_ckpt_model already checks against ckpt["mre_len"],
+        # so it is not a separate model_arg.
+        self.seq_branch = MRESeekerSeqBranch(
             n_filters=seq_filters, out_dim=seq_dim, dropout=seq_dropout,
             in_ch=n_pair_ch, pool=seq_pool,
             n_conv_blocks=n_conv_blocks, n_pool_blocks=n_pool_blocks,
-            block_pool=block_pool, activation=activation)
+            block_pool=block_pool, activation=activation,
+            readout=readout, in_len=MRE_LEN, win_len=win_len,
+            ctx_mode=ctx_mode, ctx_heads=ctx_heads, ctx_init_decay=ctx_init_decay,
+            ctx_min_d=ctx_min_d)
 
         # ── Classifier ────────────────────────────────────────────────────────
         # No dropout before the first Linear: the seq-branch's final DenseBlock
@@ -1463,7 +1637,7 @@ def _elr_penalty(logits: torch.Tensor, idx: torch.Tensor, target: torch.Tensor,
 
 
 @torch.no_grad()
-def evaluate(model: MiRBindCNN, loader: DataLoader,
+def evaluate(model: MRESeekerCNN, loader: DataLoader,
              device: torch.device,
              pos_weight: Optional[torch.Tensor] = None,
              gamma: float = 0.0,
@@ -1498,7 +1672,7 @@ def evaluate(model: MiRBindCNN, loader: DataLoader,
 
 
 @torch.no_grad()
-def predict_logits(model: MiRBindCNN, loader: DataLoader,
+def predict_logits(model: MRESeekerCNN, loader: DataLoader,
                    device: torch.device) -> tuple[np.ndarray, np.ndarray]:
     """Return (logits, labels) for every sample in `loader` in dataset order.
 
@@ -1800,7 +1974,7 @@ def _cons_kwargs_for_mode(mode: str, args: argparse.Namespace) -> dict:
     }
 
 
-def _cons_kwargs_for_ckpt(args: argparse.Namespace, model: "MiRBindCNN") -> dict:
+def _cons_kwargs_for_ckpt(args: argparse.Namespace, model: "MRESeekerCNN") -> dict:
     """Same as _cons_kwargs, but for inference: the *checkpoint* decides.
 
     predict / predict-ensemble / explain must feed conservation exactly when the
@@ -1827,6 +2001,11 @@ def _model_args_from_cli(args: argparse.Namespace) -> dict:
         "n_pool_blocks":    args.n_pool_blocks,
         "block_pool":       args.block_pool,
         "activation":       args.activation,
+        "readout":          args.readout,
+        "win_len":          args.win_len,
+        "ctx_mode":         args.ctx_mode,
+        "ctx_heads":        args.ctx_heads,
+        "ctx_min_d":  args.ctx_min_d,
     }
 
 
@@ -1877,7 +2056,7 @@ class ModelEMA:
 
 
 def _train_one_run(
-    model: MiRBindCNN,
+    model: MRESeekerCNN,
     train_loader: DataLoader,
     val_loader: DataLoader,
     train_ds: MiRNAInteractionDataset,
@@ -2160,7 +2339,7 @@ def _run_single(args: argparse.Namespace, device: torch.device) -> None:
                                 weights=train_weights)
 
     model_args = _model_args_from_cli(args)
-    model = MiRBindCNN(**model_args).to(device)
+    model = MRESeekerCNN(**model_args).to(device)
     print(f"Model parameters: {sum(p.numel() for p in model.parameters()) / 1e6:.2f}M")
 
     if HAS_WANDB and getattr(args, "wandb_project", None):
@@ -2287,7 +2466,7 @@ def _run_kfold(args: argparse.Namespace, device: torch.device) -> None:
                                     num_workers=args.num_workers)
 
         fold_model_args = dict(model_args)
-        model = MiRBindCNN(**fold_model_args).to(device)
+        model = MRESeekerCNN(**fold_model_args).to(device)
         if fold == 1:
             print(f"Model parameters: "
                   f"{sum(p.numel() for p in model.parameters()) / 1e6:.2f}M")
@@ -2389,8 +2568,6 @@ def _run_kfold(args: argparse.Namespace, device: torch.device) -> None:
         if n_missing:
             msg += f"  ({n_missing} rows left unscored → 0.0)"
         print(msg)
-        print("  Feed it to `cooperativity_analysis.py --score-col "
-              "interaction_probability` for the neighbour-clustering analysis.")
 
     print(f"{'='*60}")
 
@@ -2456,7 +2633,7 @@ def _write_error_dump(path: str | Path, df_in: pd.DataFrame,
 
 
 def _load_ckpt_model(checkpoint: str | Path,
-                     device: torch.device) -> tuple[MiRBindCNN, dict]:
+                     device: torch.device) -> tuple[MRESeekerCNN, dict]:
     """Load a trained checkpoint into an eval-mode model.
 
     Returns ``(model, ckpt)``. Checkpoints are self-contained: each stores its
@@ -2480,6 +2657,11 @@ def _load_ckpt_model(checkpoint: str | Path,
     for key, val in [("seq_pairing", "binary"), ("seq_pool", "avg"),
                      ("n_conv_blocks", 6), ("n_pool_blocks", 4),
                      ("block_pool", "max"), ("activation", "leaky_relu"),
+                     # readout="global" is the OLD behaviour: an older checkpoint has no
+                     # anchored/context modules in its state_dict, and a strict load would
+                     # reject it if these defaulted to the new branch.
+                     ("readout", "global"), ("win_len", 50),
+                     ("ctx_mode", "none"), ("ctx_heads", 4), ("ctx_min_d", 0),
                      ("pair_random_init", False),
                      ("pair_stack_channel", False),
                      ("pair_stack_learnable", False),
@@ -2503,7 +2685,7 @@ def _load_ckpt_model(checkpoint: str | Path,
                  "seq_con_channel", "con_transform", "con_scale",
                  "con_median", "con_iqr", "seq_nbr_feature"):
         margs.pop(dead, None)
-    model = MiRBindCNN(**margs).to(device)
+    model = MRESeekerCNN(**margs).to(device)
     model.load_state_dict(ckpt["model_state"])
     model.eval()
     return model, ckpt
@@ -2569,7 +2751,7 @@ def cmd_predict_ensemble(args: argparse.Namespace) -> None:
     """
     device = torch.device(args.device)
 
-    models: list[tuple[str, MiRBindCNN]] = []
+    models: list[tuple[str, MRESeekerCNN]] = []
     for ckpt_path in args.checkpoints:
         model, ckpt = _load_ckpt_model(ckpt_path, device)
         name = Path(ckpt_path).stem
@@ -2631,7 +2813,7 @@ def cmd_predict_ensemble(args: argparse.Namespace) -> None:
 # Explain: per-MRE-position attribution of the binding logit
 # ---------------------------------------------------------------------------
 
-def _ig_attribution(model: MiRBindCNN, wc: torch.Tensor,
+def _ig_attribution(model: MRESeekerCNN, wc: torch.Tensor,
                     steps: int) -> torch.Tensor:
     """Integrated Gradients of the binding logit w.r.t. the pairing matrix.
 
@@ -2654,7 +2836,7 @@ def _ig_attribution(model: MiRBindCNN, wc: torch.Tensor,
     return (delta * (total / steps)).detach()
 
 
-def _occlusion_attribution(model: MiRBindCNN, wc: torch.Tensor) -> torch.Tensor:
+def _occlusion_attribution(model: MRESeekerCNN, wc: torch.Tensor) -> torch.Tensor:
     """Per-MRE-position occlusion Δlogit, shape (B, MRE_LEN).
 
     Zero each MRE column of the pairing matrix in turn (removing all pairing that
@@ -2933,11 +3115,10 @@ def main() -> int:
     tr.add_argument("--oof-out", default=None, dest="oof_out",
                     help="With --folds, write the --train table back to this path "
                          "with an out-of-fold `interaction_probability` column "
-                         "(each row scored by the fold that held it out). Use it "
-                         "as the score column for cooperativity_analysis.py. "
+                         "(each row scored by the fold that held it out). "
                          "Ignored without --folds.")
     tr.add_argument("--test",       nargs="+", default=None, metavar="FILE")
-    tr.add_argument("--out",        default="cnn_checkpoints/cnn_mirbind.pt")
+    tr.add_argument("--out",        default="cnn_checkpoints/cnn_mreseeker.pt")
     tr.add_argument("--mre-col",    default="mre_sequence",   dest="mre_col")
     tr.add_argument("--mirna-col",  default="mirna_sequence", dest="mirna_col")
     tr.add_argument("--seq-cons-channels", nargs="?", const="both", default=None,
@@ -2966,12 +3147,12 @@ def main() -> int:
     # Architecture
     tr.add_argument("--seq-filters",     type=int,   default=64,
                     dest="seq_filters",
-                    help="Filters in the 2D miRBind conv blocks.")
+                    help="Filters in the 2D conv blocks.")
     tr.add_argument("--seq-dim",         type=int,   default=128,
                     dest="seq_dim",
                     help="Output embedding size of the sequence branch.")
     tr.add_argument("--seq-dropout",     type=float, default=0.3, dest="seq_dropout",
-                    help="Dropout in the 2D miRBind conv blocks and classifier head.")
+                    help="Dropout in the 2D conv blocks and classifier head.")
     tr.add_argument("--seq-pairing",
                     choices=["binary", "multi", "multi4", "embed", "dinuc"],
                     default="multi", dest="seq_pairing",
@@ -3027,6 +3208,28 @@ def main() -> int:
                     choices=["leaky_relu", "relu", "gelu", "silu", "elu", "selu"],
                     default="leaky_relu",
                     help="Activation for the 2D sequence branch conv/dense blocks.")
+    tr.add_argument("--readout", choices=["global", "anchored"], default="global",
+                    help="'global' (default) pools the whole input, so a site anywhere in it "
+                         "feeds the score — right for a 50-nt window, wrong for a long 3'UTR "
+                         "input. 'anchored' pools only the central --win-len nt into the head "
+                         "and reaches the rest through the context branch, keeping the label "
+                         "about the centre. Needs a long MRESEEKER_MRE_LEN (see "
+                         "src/utr_context/build_ctx.py).")
+    tr.add_argument("--win-len", type=int, default=50, dest="win_len",
+                    help="Labelled window length in nt at the centre of the input "
+                         "(--readout anchored only).")
+    tr.add_argument("--ctx-mode", choices=["attn", "kernel", "none"], default="none",
+                    dest="ctx_mode",
+                    help="Context branch (--readout anchored only). 'attn': the pooled centre "
+                         "queries every outside position, plus a learned per-head distance bias "
+                         "b(d) — so identical context is weighted differently for two miRNAs. "
+                         "'kernel': learned distance weighting only, content-independent "
+                         "(ablation). 'none': no context, anchored centre alone (ablation).")
+    tr.add_argument("--ctx-heads", type=int, default=4, dest="ctx_heads",
+                    help="Attention heads in the context branch; each learns its own b(d).")
+    tr.add_argument("--ctx-min-d", type=int, default=0, dest="ctx_min_d",
+                    help="exclude context columns within this many nt of the window "
+                         "(120 = past the conv receptive field: the ctxFar control)")
     # Training
     tr.add_argument("--epochs",       type=int,   default=40)
     tr.add_argument("--batch-size",   type=int,   default=256)

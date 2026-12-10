@@ -3,7 +3,7 @@
 Shared miRNA–MRE binding-type classification (numpy-only, no scipy/torch).
 
 Single source of truth for the deterministic binding-type scheme used by both
-``error_analysis.py`` (error dumps) and ``cnn_branches_mirbind.py`` (negative
+``error_analysis.py`` (error dumps) and ``cnn_branches_mreseeker.py`` (negative
 binding-type undersampling).  The classification works off the best antiparallel
 register of the raw sequences — no IntaRNA structure needed — and mirrors the
 scheme in ``feature_extraction.py`` (bulge tags omitted in the strict-register

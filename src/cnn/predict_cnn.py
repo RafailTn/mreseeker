@@ -5,7 +5,7 @@ sequence-only CNN checkpoint.
 
 Reads sequences from a TSV/CSV, de-duplicates on the chimeric (miRNA+MRE)
 sequence keeping the first occurrence, scores the unique pairs with one
-cnn_branches_mirbind.py checkpoint, and writes predictions.
+cnn_branches_mreseeker.py checkpoint, and writes predictions.
 
 No feature preparation (IntaRNA / conservation / eCLIP) is run: the checkpoint
 is assumed to use only the 2D sequence branch, so the auxiliary feature columns
@@ -15,7 +15,7 @@ metrics are computed.
 Usage
 -----
   python src/cnn/predict_cnn.py \\
-      --checkpoint cnn_checkpoints/cnn_branches_mirbind_embed16_restruct.pt \\
+      --checkpoint cnn_checkpoints/mreseeker.pt \\
       --input pairs.tsv -o predictions.tsv \\
       --mre-col mre_sequence --mirna-col mirna_sequence
 """
@@ -37,7 +37,7 @@ _MODEL_DIR = _HERE.parent / "training" / "cnn"
 if str(_MODEL_DIR) not in sys.path:
     sys.path.insert(0, str(_MODEL_DIR))
 
-from cnn_branches_mirbind import (  # noqa: E402
+from cnn_branches_mreseeker import (  # noqa: E402
     MiRNAInteractionDataset,
     predict_logits,
     _load_ckpt_model,
@@ -102,7 +102,7 @@ def main() -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("--checkpoint", required=True,
-                   help="Sequence-only cnn_branches_mirbind.py checkpoint (.pt).")
+                   help="Sequence-only cnn_branches_mreseeker.py checkpoint (.pt).")
     p.add_argument("--input", required=True,
                    help="TSV/CSV with miRNA and MRE sequence columns.")
     p.add_argument("-o", "--output", required=True,
