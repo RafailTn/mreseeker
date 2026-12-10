@@ -54,6 +54,11 @@ errors/
 !results/viral_microt_recall.csv
 !results/viral_microt_fpr_sweep.csv
 !results/viral_genelevel.csv
+# Free-response scan arm (src/viral/froc_scan.py): the operating-point table and
+# the full FROC curve behind it.
+!results/viral_froc_utr3.csv
+!results/viral_froc_curve_utr3.csv
+!results/viral_froc_ladder_utr3.csv
 # The viral benchmark's findings write-up (results/* is ignored, so unignore the dir first).
 !results/viral/
 !results/viral/README.md

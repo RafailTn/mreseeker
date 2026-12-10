@@ -16,7 +16,11 @@ What it finds, and the three questions it separates:
    are also in the hybrid tables, and 92.9% of its genes.
 2. **Do they agree on the site?**  No. Restricting to pairs *both* sources list, only
    6.8% of TarBase MREs fall within 50 nt of any chimeric footprint of that miRNA in that
-   gene. The median distance is **16.9 kb** and the 90th percentile 99 kb.
+   gene. Read that rate against the within-gene null computed by ``null_placement.py``:
+   it is only 5.3x chance, where TarBase's PAR-CLIP viral imports reach 61x. (The raw
+   median distance, 16.9 kb, is reported below as a descriptive statistic only -- a null
+   position in these genes sits a few kb from a footprint too, so the median alone is not
+   evidence.)
 3. **Do they agree on the region?**  No. On those same pairs TarBase reads 1309 CDS : 22
    3'UTR (59:1); the reads underneath read 6319 : 2307 (2.7:1).
 

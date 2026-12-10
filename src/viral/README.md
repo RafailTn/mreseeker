@@ -49,7 +49,13 @@ label`. `make_negatives.py` then builds the twin negatives (design and metric:
 | `--gate-enrichment` | 1.5 | canonical seed-site rate must beat the same windows with *shuffled* miRNAs |
 
 Both are necessary, neither sufficient: the TarBase set passes containment 8 412/8 412 while
-its coordinates are wrong by a median 16.9 kb.
+its qCLASH coordinates agree with the reads only 6.8% of the time at 50 nt — 5.3× a
+within-gene random null, where other renderings of comparable evidence reach 18–61×
+(`null_placement.py`). Containment passes *because* the coordinates are transcript offsets
+written as genomic: an offset bounded by transcript length necessarily lands inside the
+gene. `coordinate_space.py` shows this without reference to any read — 86.7% of those rows
+are labelled CDS while falling in a v47 intron, against 0.2% of the PAR-CLIP rows in the
+same export.
 
 `micro_tscore` is a DIANA-microT **prediction**, carried for reference only. It must never
 enter site selection or the benchmark becomes circular.
@@ -105,6 +111,19 @@ unreconciled, so the paper's fractions are quoted over 2 243 rather than recompu
 **No sheet carries microT-CNN's per-site scores**, so no score-level comparison is possible.
 These sites are Hyb + RNAup filtered by the authors — the most-curated point on the axis.
 
+**Region labels are recomputed, not taken from the sheet.** microT-CNN was built on hg38 +
+Ensembl v100; everything here is annotated against GENCODE v47. The coordinates themselves
+transfer exactly (chromosome 100%, gene containment 100%), so the windows — and therefore
+every score — are unaffected, but 10.9% of the sites (289/2 789) fall in sequence that v47
+calls intronic where v100 called it CDS. `restratify_v47.py` rewrites `gene_location` in
+`microt_meta.tsv` from the v47 GTF so the `region_CDS` / `region_3UTR` strata mean the same
+thing across every set in this folder; the pre-v47 labels are kept at
+`microt_meta.tsv.preV47`. This moves only which stratum a site is counted in (CDS
+2 373 → 2 074 pairs, 3'UTR 374 → 381), never a score. Re-stratification is **not** applied
+to `viral_meta.tsv`, where 87.9% of labels would change: those coordinates are in the wrong
+space to begin with (see R2 in `results/viral/README.md`), so relabelling them would dress a
+coordinate defect up as an annotation difference.
+
 ### 3c. TarBase v9 → `tarbase_viral_sites.tsv` (19 051)
 
 REST API, crawled per miRNA over the EBV/KSHV names in miRBase, responses cached under
@@ -133,6 +152,41 @@ is no window to score, hence the max-over-3'UTR-windows task in `eval_transcript
 *This is a substitute.* The arm was designed for VIRmiRNA/VIRmiRtar, the only resource
 covering HCMV, HSV-1 and HIV-1 — see §6.
 
+### 3f. Scan space for the free-response arm → `froc/<arm>/`
+
+Derived, not downloaded: `froc_scan.py build` takes the `kshv_hyb_min2` positives and
+emits the sequence to be scanned, as the **per-gene genomic union** of the relevant
+annotation intervals. Two arms:
+
+| arm | scanned | genes | bp | miRNAs | positives |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `utr3` | 3'UTRs of transcripts with a 3'UTR positive | 1 260 | 2 980 864 | 20 | 2 573 |
+| `all` | all exons of transcripts with any positive | 3 460 | 14 398 767 | 21 | 10 880 |
+
+Positive density is ~860 per Mb, because the same sequence is searched once per miRNA.
+That is why the operating points are expressed as multiples of the positive count rather
+than as false calls per Mb: a single-digit per-Mb budget would permit fewer detections
+than there are true sites.
+
+**Read the strict end of that ladder.** The scan is 5 977 100 window x miRNA slots and
+only 2 567 are positives (0.043%), so the negative space is ~5.97 M and even a budget of
+100x the positive count spends just ~4% of it. Recall at the permissive rungs is
+therefore real but operationally useless --- 100xP buys 65% recall at 0.75% precision,
+132 false calls per site recovered --- and it is bounded there by the call-rate ceiling
+rather than by the budget. Precision and false-calls-per-hit are reported next to recall
+so no rung can be quoted without its cost.
+
+All four predictors are scored over the full space. `predict` is the cost: MRESeeker runs
+at ~2 700 rows/s (~40 min) and TargetScanCnn at ~145 rows/s (~11.5 h, measured 142-147
+across runs), so the two are launched separately and `score` picks up whichever score
+arrays exist. Results and reading guidance: `results/viral/README.md` §R5.
+
+Only 2 567 of the 2 573 `utr3` positives land on a scanned window; the 6 that do not sit
+outside the merged 3'UTR union of the transcripts kept, and are excluded rather than
+counted as misses. The union is per gene because overlapping transcript UTRs re-cover the
+same bases (~19% of the per-transcript 3'UTR total), which would otherwise double-count
+both positives and false-call opportunity.
+
 ## 4. Scripts
 
 | script | role | output |
@@ -151,6 +205,10 @@ covering HCMV, HSV-1 and HIV-1 — see §6.
 | `eval_transcript.py` | gene-level arm | `results/viral_genelevel.csv` |
 | `microt_recall.py` | interaction-level recall + matched-FPR sweep | `results/viral_microt_*.csv` |
 | `tarbase_vs_hyb.py` | TarBase vs reads diagnostic | printed |
+| `null_placement.py` | do stated coordinates beat a within-gene random null? (`--test` runs its unit tests) | printed |
+| `coordinate_space.py` | are TarBase's coordinates genomic, or transcript offsets written as genomic? (`--test`) | printed |
+| `restratify_v47.py` | recompute `gene_location` from the v47 GTF (`--dry-run` to preview) | rewrites a `*_meta.tsv`, backup `.preV47` |
+| `froc_scan.py` | scan whole 3'UTRs/transcripts; free-response recall at a matched false-call budget | `results/viral_froc_*.csv` |
 | `panel_viral.py` | figure | `results/figures/panel_viral.*` |
 | `check_expected.py` | regression test on every published number | `OK` / `FAIL` |
 
@@ -212,6 +270,11 @@ pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/e
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/eval_transcript.py score
 python3 src/viral/microt_recall.py
 python3 src/viral/panel_viral.py
+python3 src/viral/tarbase_vs_hyb.py              # coordinate-agreement diagnostic
+python3 src/viral/null_placement.py --test       # unit tests for the null
+python3 src/viral/null_placement.py              # agreement vs within-gene null
+python3 src/viral/coordinate_space.py --test     # unit tests
+python3 src/viral/coordinate_space.py            # coordinate-space check, reads not needed
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/check_expected.py
 ```
 

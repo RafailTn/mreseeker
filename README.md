@@ -27,7 +27,8 @@ rule and 0.49 for random. On human miRNAs from the *same* libraries, cells and p
 scores 0.78, so viral miRNAs are if anything the easier case -- there is no viral deficit --
 and 20 of the 22 KSHV miRNAs are novel to its training seeds. Getting there required
 finding that TarBase v9's viral MRE coordinates miss the reads they came from by a median
-16.9 kb while agreeing on 86% of the interactions, which is why the same model scores 0.53
+only 5.3x a within-gene random null while agreeing on 86% of the interactions -- other
+renderings of the same evidence reach 18-61x -- which is why the same model scores 0.53
 on that export. A KSHV deletion mutant confirms the miRNA-to-site assignment end to end. A
 gene-level arm over EBV+KSHV pairs, where the question is only whether a gene is a target
 at all, separates far less well (AUROC 0.60 vs 0.56 and a validated 0.50 random floor);

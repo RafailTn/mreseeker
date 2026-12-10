@@ -13,7 +13,7 @@ results/figures/panel_viral.{png,svg,pdf}.
     makes (a) and (c) interpretable. microT-CNN's Hyb+RNAup filtering, TarBase v9's
     export, the chimeric reads at two read-support thresholds, and human miRNAs from the
     same libraries. The TarBase bar sits at chance because its MRE coordinates miss the
-    reads by a median 16.9 kb (`tarbase_vs_hyb.py`); the host bar is the control that
+    reads (5.3x a within-gene null; `null_placement.py`); the host bar is the control that
     rules out "the model cannot read viral miRNAs", and it sits *below* the viral one.
 (c) **The same metric on microT-CNN's own published 2747 sites**, the only set anyone
     else has evaluated on, so the one that makes these numbers comparable to theirs.
