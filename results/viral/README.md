@@ -239,8 +239,6 @@ whatever the reads say.
 
 **Recommendation: use TarBase for interactions and primary `.hyb` tables for coordinates.**
 
-
-
 ## Results
 
 ### R1 — Primary: KSHV chimeric reads
@@ -425,105 +423,6 @@ The spliced sets are scored and pinned alongside the rest (`results/viral_evalua
 92 rows; `src/viral/expected/viral_evaluation.tsv`), so the control is reproducible rather
 than a one-off check. Adding them left all 141 pre-existing rows bit-identical.
 
-### R6 — Does 550 nt of context help on viral targets? (`ctxFar`)
-
-Every model above reads the labelled 50-nt window. `ctxFar` reads 550 nt: an anchored
-readout over the same window, plus a context branch restricted to sequence **beyond
-±120 nt**, so the extra input is genuinely extra and not a second look at the window. It is
-a human 3'UTR model, trained only on windows placed in the 3'UTR of a MANE-Select
-transcript (val AUROC 0.892), and it is scored here on the same twin sets with context cut
-for the purpose (`src/viral/ctx_eval.py`, §3h of `src/viral/README.md`;
-`results/viral_ctx550.csv`, 290 rows).
-
-Paired on identical twin pairs — the ctx table carries a `row` index into each set, so
-MRESeeker's cached predictions are restricted to exactly the rows ctxFar saw:
-
-| set | pairs | ctxFar | MRESeeker | Δ (paired) | 95% CI | sign test |
-| --- | ---: | ---: | ---: | ---: | --- | ---: |
-| `kshv_hyb_min2_twin` | 10 877 | 0.801 | **0.815** | −0.0138 | [−0.021, −0.007] | p = 1e-4 |
-| `kshv_hyb_twin` | 26 510 | 0.785 | **0.806** | −0.0204 | [−0.025, −0.016] | p < 1e-4 |
-| `hosthyb_twin` | 29 770 | 0.765 | **0.776** | −0.0115 | [−0.016, −0.007] | p < 1e-4 |
-| `microt_twin` | 2 747 | 0.627 | 0.630 | −0.0029 | [−0.019, +0.013] | p = 0.76 |
-| `viral_twin` | 8 411 | 0.529 | 0.527 | +0.0020 | [−0.010, +0.013] | p = 0.73 |
-| `kshv_hyb_min2_twin`, 3'UTR only | 2 572 | 0.827 | **0.852** | −0.0249 | [−0.039, −0.011] | p = 4e-4 |
-| `viral_twin`, 3'UTR only | 236 | 0.742 | 0.695 | +0.0466 | [−0.004, +0.102] | p = 0.11 |
-
-**The context model does not beat the 50-nt model on viral targets.** Wherever there are
-enough pairs to resolve a difference -- the four qCLASH-derived sets -- it is *behind* by
-0.01 to 0.03 twin AUC, significantly so under both a paired bootstrap over pairs and a sign
-test over the pairs on which the two disagree. On the three smaller sets the two are
-indistinguishable. The one cell that looks like a win, `viral_twin` restricted to 3'UTR
-(+0.047), rests on 236 pairs and its CI spans zero; reported because it is the in-domain
-cell, not because it is a result.
-
-This is the expected direction for a model trained on the 3'UTR-placed rows only (27-50%
-of each training set)
-and applied to sites that are ~25:1 CDS here, and the deficit is largest exactly where
-MRESeeker is strongest. The useful reading is the negative one: **the curation axis is a
-property of the data, not of the architecture.** ctxFar reproduces the same ordering --
-`kshv_hyb_min2` 0.80 > `hosthyb` 0.76 > `microt` 0.63 > `host` 0.56 > `viral` 0.53 -- with a
-different input length, a different readout and a different training subset. The
-coordinate-provenance conclusion in Methods
-does not depend on which of the two models is used to reach it.
-
-Two cross-checks fell out of this. MRESeeker's twin AUC on the ctx-restricted rows of every
-genomic set reproduces its published value exactly (0.527 / 0.551 / 0.630 / 0.815 for
-`viral` / `host` / `microt` / `kshv_hyb_min2`), which is the row restriction verifying
-itself; and the context cut's own assertion -- the central 50 nt of every 550-nt row must
-equal that row's window -- passed on all 265 190 rows.
-
-Operating points for ctxFar are calibrated on `manakov_test` in its own 550-nt format
-rather than on the 50-nt subsample the other predictors use (same held-out human data, the
-3'UTR-placed view of it), so its recall columns are matched in *method* but not in rows.
-The `calibration` column records which table each threshold came from. Full set of metrics
-per predictor, per stratum, in `results/viral_ctx550.csv`: APS, AUROC, twin AUC with
-bootstrap CI and exact binomial p, and recall at 0.5 / 0.7 / Youden / 10% FPR.
-
-#### R6b — the same model in the free-response scan, with spliced context
-
-The twin arm asks for a ranking against one decoy. The scan (R4) asks the harder question
-with every window competing, and it is the test ctxFar is best suited to: the `utr3` arm
-scans whole 3'UTRs, which is the region it was trained on. Context here is cut from the
-**mature transcript**, not hg38 -- a genomic cut would cross introns in a multi-exon 3'UTR,
-which is the one thing this model's extra input is supposed to be reading past
-(`ctx_eval.py froc --arm utr3 --spliced`; `scores_ctxFar_spliced.npy`).
-
-**Coverage first, because it bounds everything else.** A centre with no placement in any
-transcript of its gene -- intronic in all of them, or closer than 275 nt to every end --
-is scored NaN and can never pass a threshold. 88.5% of the 5 977 100 rows placed, and
-**2 075 of 2 567 positives (80.8%)** keep at least one scorable window. So 80.8% is this
-arm's recall ceiling, and raw recall over all 2 567 positives understates it by that
-factor. Both are given:
-
-| budget (false calls) | ctxFar, all 2 567 | ctxFar, 2 075 shared | MRESeeker, same 2 075 | TargetScanCnn | Seed6mer | Random |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0.1 x P | 0.060 | 0.074 | **0.077** | 0.013 | 0.000 | 0.000 |
-| 1 x P | 0.149 | 0.185 | **0.188** | 0.077 | 0.012 | 0.001 |
-| 10 x P | 0.304 | **0.375** | 0.372 | 0.250 | 0.223 | 0.010 |
-| 100 x P | 0.494 | 0.612 | **0.655** | 0.374 | 0.223 | 0.102 |
-
-**At the budgets that mean anything, the two are level.** On the positives both models can
-see, ctxFar is within 0.003 of MRESeeker at 0.1x and 1x, marginally ahead at 10x (0.375 vs
-0.372), and behind only at 100x (0.612 vs 0.655) -- the regime R4 already describes as a
-measurement rather than a usable operating point, since precision there is ~1%. Both stay
-far above TargetScanCnn at every budget (its best is 0.374, which ctxFar passes at a budget
-ten times tighter) and far above the seed rule.
-
-The ladder agrees. At 1x P, rung 2 500: ctxFar 372.8 positives found against MRESeeker's
-457.1 raw, which is 461 once divided by the 0.808 ceiling -- level. At 10x P: 758.2 raw,
-938 adjusted, against 920.5.
-
-So the extra 500 nt neither helps nor hurts in the scan. Read together with R6, the picture
-is consistent: **context does not add detectable information about these sites**, under
-either the twin question or the free-response one, and with the context supplied in the form
-the model was trained on. The curation axis, not the architecture, is what moves the result.
-
-Two integrity checks on this arm. ctxFar found **zero** of the 492 unreachable positives, as
-it must if the NaN masking is exact -- a non-zero count would mean a row it could not see
-was scored anyway. And adding it left every pre-existing row of all three
-`results/viral_froc_*.csv` tables byte-identical, so the four 50-nt predictors' published
-numbers are untouched.
-
 ## Controls
 
 | control | purpose | outcome |
@@ -565,7 +464,7 @@ confirms the miRNA-to-site assignment end to end.
   comparison cannot be an artifact of the twin design because a pair's positive and decoy
   share one window sequence. The convention is applied identically to all sets, which is
   what makes the cross-set comparison with the TarBase sets valid. **Cutting the window from spliced
-  sequence instead changes nothing measurable** — see R6, which tests it directly. The
+  sequence instead changes nothing measurable** — see R5, which tests it directly. The
   apparent penalty is site selection, not sequence: it is carried by the sites whose
   *midpoint* is intronic, which no choice of window can rescue.
 - **10.5% of the microT sites are intronic on their own transcript.** 289 of 2 747 are

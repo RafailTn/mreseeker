@@ -31,8 +31,7 @@ RESULT = ROOT / "results" / "viral_evaluation.csv"
 # a deposit that lacks an intermediate, or a skipped build step, slips through.
 REPORTED = ["viral_evaluation.csv", "viral_genelevel.csv", "viral_microt_recall.csv",
             "viral_microt_fpr_sweep.csv", "viral_froc_utr3.csv",
-            "viral_froc_ladder_utr3.csv", "viral_froc_curve_utr3.csv",
-            "viral_ctx550.csv"]
+            "viral_froc_ladder_utr3.csv", "viral_froc_curve_utr3.csv"]
 KEY = ["dataset", "stratum", "predictor"]
 METRICS = ["n_samples", "n_positive", "n_negative", "average_precision", "roc_auc",
            "twin_auc", "twin_p", "recall_at_0p5", "recall_at_0p7", "recall_at_youden",

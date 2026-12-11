@@ -234,55 +234,6 @@ their coordinates are in the wrong space to begin with (results, Methods, coordi
 provenance), so splicing them would lift a
 broken coordinate into a cleaner space and report the result as an improvement.
 
-### 3h. 550-nt context for the `ctxFar` arm → `ctx550/<set>.tsv.gz`
-
-`ctx_eval.py build` cuts 550 nt per row so the context model can be scored on the same
-twin sets. The 50-nt window sits at offset 250 on both strands, and the build **asserts**
-`gene_ctx[250:300] == gene` on every row: the twin set on disk carries no coordinates, so
-the context is cut from `*_positives.tsv` / `*_meta.tsv` through the same
-`twin_negatives` assignment that wrote the set, and this is what proves that re-derivation
-rather than assuming it. It also catches the convention errors -- the site tables spell
-strand `Minus`, not `-`, and cutting the plus strand for every TarBase row aborted on the
-first row rather than producing a plausible AUROC.
-
-Genomic sets get genomic context (same cutter, same strand convention as the 50-mers, so
-it carries introns and junctions exactly as they do); the `*_spliced` sets get spliced
-context, which needs 275 nt of transcript on each side and therefore drops rows:
-
-| set | context | pairs kept | dropped |
-| --- | --- | ---: | ---: |
-| `viral_twin`, `host_twin`, `microt_twin` | genomic | 8 411 / 1 409 / 2 747 | 0 |
-| `kshv_hyb_twin`, `kshv_hyb_min2_twin`, `hosthyb_twin` | genomic | 26 510 / 10 877 / 29 770 | 0 |
-| `microt_spliced_twin` | spliced | 1 684 / 2 399 (70.2%) | 715 |
-| `kshv_hyb_spliced_twin` | spliced | 19 864 / 24 230 (82.0%) | 4 366 |
-| `kshv_hyb_min2_spliced_twin` | spliced | 8 152 / 9 862 (82.7%) | 1 710 |
-| `hosthyb_spliced_twin` | spliced | 23 171 / 27 354 (84.7%) | 4 183 |
-
-Drops are **in pairs**, never singly: the sets are read back positionally as
-`[positives; negatives]`, so dropping one member would re-pair every later positive with
-someone else's twin. The `row` column indexes `eval_viral.load(set)`, which is what lets
-the other predictors' cached arrays be restricted to exactly these rows -- every
-comparison in `results/viral_ctx550.csv` is paired on identical rows.
-
-**`ctxFar` is not this repository's model.** It is the context arm from the main
-checkout's `src/utr_context/`: anchored readout over the labelled 50-nt window plus a
-kernel context branch allowed to read only sequence beyond ±120 nt
-(`readout=anchored win_len=50 ctx_mode=kernel ctx_heads=4 ctx_min_d=120`, 550-nt input,
-val AUROC 0.892). Its checkpoint and its model code live outside this tree and are
-addressed by `MRESEEKER_CTXFAR`, `MRESEEKER_CTX_CODE` and `MRESEEKER_CTX_CALIB`; both
-paths and the checkpoint's own `model_args` are printed on every run, so what was scored
-is on the record. This folder's own `cnn_branches_mreseeker.py` predates the context
-branch and cannot load it.
-
-Two caveats belong next to any number from this arm. It was trained **only on 3'UTR rows**
-(windows `build_utr.py` placed in the 3'UTR of a MANE-Select transcript, with spliced-UTR
-context), and viral qCLASH sites here are roughly 25:1 CDS -- so `region_3UTR` is the only
-in-domain stratum and the `all` row describes out-of-domain behaviour. And its operating
-points are calibrated on `manakov_test` in its own 550-nt format, not on the 50-nt
-subsample the other predictors use: same held-out human data, a different view of it. The
-`calibration` column in the output names which, rather than letting the thresholds look
-interchangeable.
-
 ## 4. Scripts
 
 | script | role | output |
@@ -302,7 +253,6 @@ interchangeable.
 | `cachekey.py` | content fingerprints: what a cached array is allowed to be read against | `*.sha256` sidecars |
 | `eval_viral.py` | predict + score, all site sets | `results/viral_evaluation.csv` |
 | `eval_transcript.py` | gene-level arm | `results/viral_genelevel.csv` |
-| `ctx_eval.py` | the 550-nt context model `ctxFar`: `build`/`predict`/`score` on the twin sets, `froc --spliced` on the scan | `results/viral_ctx550.csv`, `froc/utr3/scores_ctxFar_spliced.npy` |
 | `microt_recall.py` | interaction-level recall + matched-FPR sweep | `results/viral_microt_*.csv` |
 | `tarbase_vs_hyb.py` | TarBase vs reads diagnostic | printed |
 | `null_placement.py` | do stated coordinates beat a within-gene random null? (`--test` runs its unit tests) | printed |
@@ -390,16 +340,15 @@ pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/e
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/eval_transcript.py score
 python3 src/viral/microt_recall.py
 
-# the 550-nt context model, on the same twin sets (needs the main checkout: see 3h)
+# free-response arm (R4). predict is the expensive step: MRESeeker ~40 min,
+# TargetScanCnn ~11.5 h at 145 rows/s over 5 977 100 rows.
 PX="pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3"
-$PX src/viral/ctx_eval.py build        # asserts gene_ctx[250:300] == gene on every row
-$PX src/viral/ctx_eval.py predict      # GPU if available
-$PX src/viral/ctx_eval.py score
-# and in the free-response scan, with context from the mature transcript (~35 min, GPU);
-# froc_scan.py score/ladder then pick scores_ctxFar_spliced.npy up by glob
-$PX src/viral/ctx_eval.py froc --arm utr3 --spliced
-$PX src/viral/froc_scan.py score --arm utr3
-$PX src/viral/froc_scan.py ladder --arm utr3
+$PX src/viral/froc_scan.py build   --arm utr3
+$PX src/viral/froc_scan.py predict MRESeeker Seed6mer Random --arm utr3
+/mnt/raid1/rafail/envs/mirbench/bin/python src/viral/froc_scan.py predict \
+      TargetScanCnn_McGeary2019 --arm utr3
+$PX src/viral/froc_scan.py score   --arm utr3
+$PX src/viral/froc_scan.py ladder  --arm utr3
 
 python3 src/viral/panel_viral.py
 python3 src/viral/tarbase_vs_hyb.py              # coordinate-agreement diagnostic

@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Score the 550-nt 3'UTR-context model ``ctxFar`` on the viral twin sets.
 
+**Exploratory: this arm is not reported.** Its results were dropped from
+``results/viral/README.md`` and ``src/viral/README.md``, and ``results/viral_ctx550.csv``
+is no longer a tracked, pinned output -- the script is kept so the arm can be re-run,
+not because any published number depends on it.
+
 ``ctxFar`` is not this repository's model. It is the context arm from the main
 checkout's ``src/utr_context/`` (anchored readout over the labelled 50-nt window, plus a
 content-free kernel context branch that may only read sequence **beyond +/-120 nt**:
@@ -31,7 +36,7 @@ behaviour. Both are reported, and the stratum is a column.
 **Context provenance.** For the genomic sets the 550 nt is cut from hg38 around the same
 midpoint, with the same cutter and the same strand convention ``build_windows.cut`` uses
 for the 50-mer, so it carries introns and exon junctions exactly as the 50-nt windows in
-this folder do (R2 in ``results/viral/README.md``). For the ``*_spliced`` sets it is cut
+this folder do (R5 in ``results/viral/README.md``). For the ``*_spliced`` sets it is cut
 from the mature transcript with ``Transcripts.spliced``, which is the closer match to the
 model's training input and is the comparison that isolates the splicing. Rows whose
 context cannot be placed are dropped **in pairs**, never singly: the sets are read back

@@ -54,8 +54,6 @@ errors/
 !results/viral_microt_recall.csv
 !results/viral_microt_fpr_sweep.csv
 !results/viral_genelevel.csv
-# The 550-nt context model scored on the same sets (src/viral/ctx_eval.py).
-!results/viral_ctx550.csv
 # Free-response scan arm (src/viral/froc_scan.py): the operating-point table and
 # the full FROC curve behind it.
 !results/viral_froc_utr3.csv

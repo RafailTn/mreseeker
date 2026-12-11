@@ -324,23 +324,22 @@ def iter_chunks(arm: str, chunk: int = CHUNK, win: int = WIN,
     One fetch per interval, then slicing --- a seek per window would dominate runtime.
 
     ``spliced=True`` takes the same ``win`` nt from the **mature transcript** instead of
-    the genome, for a model trained on spliced context (``ctx_eval.py froc --spliced``).
-    The row order is unchanged -- the centres and their order are the scan space's, not
-    the sequence's -- so a spliced score vector is still read against this arm's
-    positives and validity mask. Centres no transcript can place are emitted as all-N
-    with ``placed=False``, never dropped and never back-filled from the genome: dropping
-    would shift every row after it, and a genomic fallback would quietly re-introduce
-    exactly the sequence the spliced arm exists to remove.
+    the genome, for a model trained on spliced sequence. The row order is unchanged --
+    the centres and their order are the scan space's, not the sequence's -- so a spliced
+    score vector is still read against this arm's positives and validity mask. Centres
+    no transcript can place are emitted as all-N with ``placed=False``, never dropped and
+    never back-filled from the genome: dropping would shift every row after it, and a
+    genomic fallback would quietly re-introduce exactly the sequence the spliced arm
+    exists to remove.
 
     ``win`` wider than 50 nt cuts the *same centres* with more flank, for a model whose
-    input is longer (ctxFar, via ``ctx_eval.py froc``). The row order is a pure function
-    of (space, mirnas, step) and does not depend on it, so the two passes are
-    interchangeable row for row -- which is what lets a 550-nt score vector be read
-    against this arm's positives and its 50-nt validity mask. A wider cut can run off a
-    contig end where the 50-nt cut does not; past the end it is padded with N, the
-    context model's own training padding, because a short row would shift every row
-    after it. The 50-nt pass is left exactly as it was: it emits the short window and
-    lets ``predict`` mark it invalid.
+    input is longer. The row order is a pure function of (space, mirnas, step) and does
+    not depend on it, so the two passes are interchangeable row for row -- which is what
+    lets a wider-window score vector be read against this arm's positives and its 50-nt
+    validity mask. A wider cut can run off a contig end where the 50-nt cut does not;
+    past the end it is padded with N, because a short row would shift every row after
+    it. The 50-nt pass is left exactly as it was: it emits the short window and lets
+    ``predict`` mark it invalid.
     """
     space, mirnas, step, _ = load_space(arm)
     seqs = {m: s for m, s in mirna_table().itertuples(index=False)}
