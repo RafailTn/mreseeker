@@ -30,7 +30,7 @@ Usage
 
     # 2. score it with the same predictors and the same code path as every other set
     /mnt/raid1/rafail/envs/mirbench/bin/python src/viral/eval_viral.py predict \\
-        TargetScanCnn_McGeary2019 Seed7mer Random
+        TargetScanCnn_McGeary2019 Random        # Seed6mer/MRESeeker run under pixi
     pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 \\
         src/viral/eval_viral.py predict MRESeeker
 

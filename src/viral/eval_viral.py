@@ -6,7 +6,7 @@ environment, exactly as the eight-set README panel does:
 
     # 1. competitors (miRBench env)
     /mnt/raid1/rafail/envs/mirbench/bin/python src/viral/eval_viral.py predict \\
-        TargetScanCnn_McGeary2019 Seed7mer Random
+        TargetScanCnn_McGeary2019 Random        # Seed6mer/MRESeeker run under pixi
     # 2. MRESeeker, then the metrics (cnn env)
     pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 \\
         src/viral/eval_viral.py predict MRESeeker
@@ -14,7 +14,14 @@ environment, exactly as the eight-set README panel does:
         src/viral/eval_viral.py score
 
 ``predict`` caches one ``data/viral/pred_<predictor>_<set>.npy`` per pair and skips
-what already exists, so either half can be re-run alone.
+what is already there *and still matches its input*, so either half can be re-run alone.
+Matching is by content: every cached array carries a ``.sha256`` sidecar fingerprinting
+the rows it was computed from (see ``cachekey.py``), because these arrays are aligned to
+their set by row position alone and a rebuild can reorder rows without changing their
+count. ``score`` refuses an array whose fingerprint is missing or stale rather than
+reporting it. Arrays predating the fingerprints are keyed in place by
+``eval_viral.py adopt``, which asserts the sets on disk are the ones they were computed
+from -- a claim this code cannot check, hence a separate command.
 
 The ``provenance`` set is a control, not a benchmark: see ``make_negatives.py``. Read a
 ``siteswap`` AUROC only against the same predictor's ``provenance`` AUROC.
@@ -29,7 +36,7 @@ Recall is reported four ways, because microT-CNN's published 0.5/0.7 thresholds 
 *its* score scale and a raw comparison across models would be meaningless:
 
 * ``recall@0.5`` / ``recall@0.7`` -- the raw numbers, for literal comparability. These
-  are meaningless for a predictor that does not emit a probability (``Seed7mer`` returns
+  are meaningless for a predictor that does not emit a probability (``Seed6mer`` returns
   a site count), which is exactly why the calibrated columns below exist;
 * ``recall@youden`` -- at each predictor's own Youden point on ``manakov_test``;
 * ``recall@fpr10`` -- at the threshold giving 10% FPR on ``manakov_test``, the one
@@ -62,7 +69,17 @@ OUT = ROOT / "results" / "viral_evaluation.csv"
 # unfiltered end: `kshv_hyb` keeps every hybrid, `kshv_hyb_min2` applies the papers' own
 # two-read criterion, and `hosthyb` is the human-miRNA control from the same libraries.
 SETS = ["viral_twin", "viral_siteswap", "viral_provenance", "host_twin", "microt_twin",
-        "kshv_hyb_twin", "kshv_hyb_min2_twin", "hosthyb_twin"]
+        "kshv_hyb_twin", "kshv_hyb_min2_twin", "hosthyb_twin",
+        # Spliced-window counterfactuals (src/viral/spliced_windows.py): the same sites
+        # with the 50 nt taken from the mature transcript instead of the genome. Parallel
+        # to the four coordinate-sound sets, never replacing them -- the genomic cut is
+        # what every published number in results/viral/ uses, and what makes the
+        # cross-set comparison in R2 valid. The TarBase-derived sets (viral_*, host_twin)
+        # get no spliced twin: their coordinates are in the wrong space to begin with
+        # (R2), so splicing them would be lifting a broken coordinate into a cleaner
+        # space and reporting the result as an improvement.
+        "microt_spliced_twin", "kshv_hyb_spliced_twin",
+        "kshv_hyb_min2_spliced_twin", "hosthyb_spliced_twin"]
 # Scored elsewhere, predicted here. The gene-level arm (src/viral/eval_transcript.py) needs
 # its windows run through the same predictors and the same caching as everything else, but
 # a window-level AUROC of a gene-level task means nothing, so `score` must skip it.
@@ -72,6 +89,20 @@ CHUNK = 50_000
 # TargetScanCnn ~1.5 h and buys nothing: the thresholds only need a stable FPR estimate,
 # and 50k rows pin a 10% FPR to well under a percentage point. Seeded, so it is fixed.
 CALIB_N = 50_000
+
+
+def _ck():
+    """The cache-key helpers. Imported late: this file's directory only joins sys.path in
+    ``__main__``, and froc_scan.py imports this module with its own path already set."""
+    if str(_HERE) not in sys.path:
+        sys.path.insert(0, str(_HERE))
+    import cachekey                                                 # noqa: PLC0415
+    return cachekey
+
+
+def set_key(df: pd.DataFrame) -> str:
+    """Fingerprint of the predictor input a cached array must match."""
+    return _ck().rows_key(df)
 
 
 def load(name: str) -> pd.DataFrame:
@@ -93,6 +124,15 @@ def calib_rows() -> pd.DataFrame:
 def predict(name: str, df: pd.DataFrame) -> np.ndarray:
     if name == "Random":
         return np.random.default_rng(0).random(len(df))
+    if name == "Seed6mer":
+        # Occurrences of the reverse complement of miRNA nt 2-7 in the window. The 6mer
+        # core is the pairing every canonical site class contains, so counting it is the
+        # most permissive seed rule available -- and unlike miRBench's Seed7mer it is
+        # computed here, so it needs no py3.8 environment and is identical to the rule
+        # used by froc_scan.py. Score is a small integer, hence `coarse` handling below.
+        from sites import dna, rc                                   # noqa: PLC0415
+        return np.array([float(dna(g).count(rc(dna(m)[1:7])))
+                         for g, m in zip(df.gene, df.noncodingRNA)])
     if name == "MRESeeker":
         import tempfile
         with tempfile.TemporaryDirectory() as td:
@@ -127,16 +167,22 @@ def cmd_predict(names: list[str], only: set[str] | None = None) -> None:
                 continue                      # an arm that has not been built yet
             p = D / f"pred_{name}_{s}.npy"
             df = calib_rows() if s == "calib" else load(s)
-            if p.exists():
-                # Rebuilding the sets after a fresh crawl changes their length; a cache of
-                # the old length must go, or `score` would silently skip the predictor.
-                if len(np.load(p)) == len(df):
-                    print(f"{name:26} {s:10} cached")
-                    continue
-                print(f"{name:26} {s:10} cache stale ({len(np.load(p))} vs {len(df)}) "
-                      f"-- rescoring")
+            # Content, not row count: rebuilding the sets from a corrected input once
+            # reordered 20 of 24 cached arrays without changing the length of any of
+            # them, so a length check would have reused every one against the wrong
+            # windows. `unkeyed` is an array from before the fingerprints -- recomputed
+            # here, or keyed by `adopt` if recomputing is too expensive to repeat.
+            key = set_key(df)
+            st = _ck().state(p, key)
+            if st == "fresh":
+                print(f"{name:26} {s:10} cached")
+                continue
+            if st != "absent":
+                print(f"{name:26} {s:10} cache {st} -- rescoring")
             t0 = time.time()
+            _ck().drop(p)                   # no stale fingerprint if the scoring dies
             np.save(p, predict(name, df))
+            _ck().write(p, key)
             print(f"{name:26} {s:10} n={len(df):>7,} {time.time() - t0:>7.1f}s", flush=True)
 
 
@@ -196,10 +242,17 @@ def twin_auc_ci(scores: np.ndarray, label: np.ndarray, n_boot: int = 2000,
 def _roc_calib(name: str):
     """ROC of a predictor on the held-out human calibration rows, or None."""
     p = D / f"pred_{name}_calib.npy"
-    if not p.exists():
+    rows = calib_rows()
+    # A stale calibration array would not break anything visibly: it would just move the
+    # youden/fpr10 thresholds, and so every calibrated recall column, by an unknown
+    # amount. Drop it instead, which shows up as NaN thresholds in the output.
+    if _ck().state(p, set_key(rows)) != "fresh":
+        if p.exists():
+            print(f"  calib cache for {name} is {_ck().state(p, set_key(rows))} "
+                  f"-- thresholds unavailable; re-run `predict {name} --sets calib`")
         return None
     s = np.load(p)
-    y = calib_rows().label.to_numpy()
+    y = rows.label.to_numpy()
     if len(s) != len(y):
         return None
     return roc_curve(y, s)
@@ -209,7 +262,7 @@ def fpr_threshold(name: str, budget: float) -> float:
     """Score cutoff whose FPR on held-out *human* data is at most ``budget``.
 
     This is the only way to compare predictors that emit different quantities: MRESeeker
-    a sigmoid in [0.27, 0.95], TargetScanCnn a log-scale KD in [-2.2, 7.1], Seed7mer a
+    a sigmoid in [0.27, 0.95], TargetScanCnn a log-scale KD in [-2.2, 7.1], Seed6mer a
     site count. A shared *number* like 0.5 is three different operating points; a shared
     FPR is one.
 
@@ -222,7 +275,7 @@ def fpr_threshold(name: str, budget: float) -> float:
         return float("nan")
     fpr, _, thr = r
     # The *last* threshold whose FPR is still within budget. searchsorted's first index
-    # at fpr >= budget overshoots, and with a coarse-grained predictor (Seed7mer emits a
+    # at fpr >= budget overshoots, and with a coarse-grained predictor (Seed6mer emits a
     # handful of distinct counts) it lands below the minimum score, making recall 1.0.
     i = max(int(np.searchsorted(fpr, budget, side="right")) - 1, 0)
     return float(thr[i])
@@ -254,10 +307,22 @@ def strata(name: str, df: pd.DataFrame) -> dict[str, np.ndarray]:
     """
     from sites import sites  # local, self-contained
 
-    side = pd.read_csv(D / f"{name}_strata.tsv", sep="\t")
+    sp = D / f"{name}_strata.tsv"
+    side = pd.read_csv(sp, sep="\t")
     if len(side) != len(df):
         raise SystemExit(f"{name}_strata.tsv has {len(side)} rows for {len(df)} set "
                          f"rows; re-run make_negatives.py")
+    # Equal length is not alignment. make_negatives.py fingerprints the set it cut the
+    # sidecar from, so a sidecar left over from an earlier build of a set with the same
+    # number of rows is caught here instead of relabelling every stratum silently.
+    kst = _ck().state(sp, set_key(df))
+    if kst != "fresh":
+        raise SystemExit(
+            f"{name}_strata.tsv is {kst} for this build of {name}.tsv: "
+            + ("it was cut from different rows; re-run make_negatives.py"
+               if kst == "stale" else
+               "it predates the fingerprints; re-run make_negatives.py, or "
+               "`eval_viral.py adopt` if you know the sets have not changed"))
     npos = int((df.label == 1).sum())
     pos = df[df.label == 1]
     tile = lambda v: np.resize(np.asarray(v), len(df))      # [positives; negatives]
@@ -297,6 +362,14 @@ def cmd_score() -> None:
             p = D / f"pred_{name}_{s}.npy"
             if not p.exists():
                 continue
+            st = _ck().state(p, set_key(df))
+            if st != "fresh":
+                # Refusing is the point: a positionally-aligned array that no longer
+                # matches its set produces numbers that look ordinary and are wrong.
+                print(f"  SKIP {name}/{s}: cache {st}"
+                      f"{' -- re-run predict' if st == 'stale' else ''}"
+                      f"{' -- run `adopt` or re-run predict' if st == 'unkeyed' else ''}")
+                continue
             sc = np.load(p)
             if len(sc) != len(df):
                 print(f"  SKIP {name}/{s}: {len(sc)} scores for {len(df)} rows")
@@ -332,6 +405,55 @@ def cmd_score() -> None:
     print(f"\n-> {OUT}")
 
 
+# ----------------------------------------------------------------------- adopt
+def cmd_adopt(dry: bool = False) -> None:
+    """Fingerprint caches written before ``cachekey.py`` existed, without recomputing.
+
+    What this asserts, and cannot verify: that each unkeyed array was computed from the
+    set that is on disk now. Run it only when that is known -- straight after a rebuild
+    shown to reproduce the sets, for instance. Otherwise delete the arrays and re-run
+    ``predict``, which is always correct and costs about eleven hours for TargetScanCnn,
+    which is the only reason this command exists.
+
+    An array whose length disagrees with its set is refused, never keyed: that one the
+    code *can* check, and a disagreement proves the assertion false.
+    """
+    ck = _ck()
+    print("adopt: keying unkeyed caches to the sets now on disk."
+          f"{'  (dry run)' if dry else ''}\n")
+    keyed = refused = already = 0
+    for s in SETS + PREDICT_ONLY + ["calib"]:
+        if s != "calib" and not (D / f"{s}.tsv").exists():
+            continue
+        df = calib_rows() if s == "calib" else load(s)
+        key = set_key(df)
+        targets = sorted(D.glob(f"pred_*_{s}.npy"))
+        if s != "calib" and (D / f"{s}_strata.tsv").exists():
+            targets.append(D / f"{s}_strata.tsv")
+        for f in targets:
+            st = ck.state(f, key)
+            if st == "fresh":
+                already += 1
+                continue
+            n = (len(np.load(f)) if f.suffix == ".npy"
+                 else len(pd.read_csv(f, sep="\t")))
+            if st == "stale" or n != len(df):
+                why = "fingerprint differs" if st == "stale" else f"{n} rows vs {len(df)}"
+                print(f"  REFUSED {f.name:52} {why}")
+                refused += 1
+                continue
+            if not dry:
+                ck.write(f, key)
+            print(f"  keyed   {f.name:52} n={n:,}")
+            keyed += 1
+    print(f"\nkeyed {keyed}, already keyed {already}, refused {refused}")
+    if refused:
+        print("A refused array cannot be salvaged: delete it and re-run `predict`.")
+    elif keyed and not dry:
+        print("Re-run `score`: it should reproduce results/viral_evaluation.csv exactly, "
+              "which is the check that the adoption was sound.")
+
+
 if __name__ == "__main__":
     sys.path.insert(0, str(_HERE))
     cmd = sys.argv[1] if len(sys.argv) > 1 else "score"
@@ -345,5 +467,8 @@ if __name__ == "__main__":
         cmd_predict(argv or ["MRESeeker"], only)
     elif cmd == "score":
         cmd_score()
+    elif cmd == "adopt":
+        cmd_adopt("--dry-run" in sys.argv[2:])
     else:
-        sys.exit(f"usage: {sys.argv[0]} predict <names...> | score")
+        sys.exit(f"usage: {sys.argv[0]} predict <names...> [--sets <sets...>] "
+                 f"| score | adopt [--dry-run]")

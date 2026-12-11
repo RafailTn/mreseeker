@@ -41,6 +41,9 @@ import pandas as pd
 
 _HERE = Path(__file__).resolve().parent
 ROOT = _HERE.parent.parent
+sys.path.insert(0, str(_HERE))
+
+import cachekey                               # noqa: E402
 
 
 def _rng(name: str) -> random.Random:
@@ -205,7 +208,12 @@ def main() -> int:
         # dict keyed on the sequence would hand both of them the same metadata row.
         st = meta.iloc[pos_idx][strat_cols].reset_index(drop=True)
         st = pd.concat([st, st], ignore_index=True).iloc[:len(df)]
-        st.to_csv(out / f"{args.prefix}_{name}_strata.tsv", sep="\t", index=False)
+        sp = out / f"{args.prefix}_{name}_strata.tsv"
+        st.to_csv(sp, sep="\t", index=False)
+        # Fingerprint of the set this sidecar was cut from, so eval_viral.strata() can
+        # tell "same number of rows" from "same rows". The sidecar carries no window or
+        # coordinate column, so without this its alignment is unfalsifiable.
+        cachekey.write(sp, cachekey.rows_key(df))
         print(f"  {name:11}: {npos} pos + {int((df.label == 0).sum())} neg -> {path}")
     return 0
 

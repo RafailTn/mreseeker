@@ -42,7 +42,7 @@ ROOT = _HERE.parent.parent
 
 from eval_viral import D, fpr_threshold, load, thresholds  # noqa: E402
 
-PREDICTORS = ["MRESeeker", "TargetScanCnn_McGeary2019", "Seed7mer", "Random"]
+PREDICTORS = ["MRESeeker", "TargetScanCnn_McGeary2019", "Seed6mer", "Random"]
 
 # Zacharopoulou et al., Brief Bioinform 26(1):bbae678 (2025), Results. The Figure 4 legend
 # of the same paper says 2966 sites / 2331 interactions instead; the supplementary sheet
@@ -57,7 +57,7 @@ def _on_set_threshold(pos: np.ndarray, neg: np.ndarray, budget: float) -> float:
     """Cutoff whose FPR on *these* negatives is at most ``budget``.
 
     Tie-safe, like eval_viral.fpr_threshold: take the LAST cutoff still within budget. A
-    plain quantile is wrong for a coarse predictor -- Seed7mer's negatives are almost all
+    plain quantile is wrong for a coarse predictor -- Seed6mer's negatives are almost all
     0, so quantile(neg, 0.9) is 0 and ``pos >= 0`` calls everything a hit, reporting
     recall 1.0 at every budget.
     """

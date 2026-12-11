@@ -75,6 +75,7 @@ import pandas as pd
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
+import cachekey                               # noqa: E402
 from genome import Fasta, revcomp              # noqa: E402
 from sites import dna, rc                      # noqa: E402
 from transcripts import Transcripts            # noqa: E402
@@ -215,6 +216,44 @@ def mirna_table() -> pd.DataFrame:
     return t.sort_values("mirna_name").reset_index(drop=True)
 
 
+def space_key(arm: str) -> str:
+    """Fingerprint of everything that fixes this arm's row order.
+
+    ``iter_chunks`` walks (genes x intervals x miRNAs) at a fixed step, so the row a
+    score sits at is determined by the scan space, the miRNA list *and their sequences*,
+    and the window length -- and by nothing else. A cached score vector is attached to
+    those rows by position alone, so it is reusable only against the identical space.
+    ``cmd_predict`` used to skip on file existence, which would have reused an 11-hour
+    scan against a rebuilt space without a word; the space does reproduce byte-for-byte
+    today, which is luck, not a guarantee.
+    """
+    z = np.load(OUTD / arm / "space.npz", allow_pickle=False)
+    mt = mirna_table()
+    parts = [arm, WIN, int(z["step"]), int(z["bp"])]
+    for k in ("genes", "chrom", "strand", "mirnas"):
+        parts.append(b"\0".join(str(v).encode() for v in z[k]))
+    parts.append(z["ivs"].astype(np.int64).tobytes())
+    parts.append(b"\0".join(f"{n}={s}".encode()
+                            for n, s in mt.itertuples(index=False)))
+    return cachekey.parts_key(parts, "froc-space")
+
+
+def require_space(arm: str) -> str:
+    """The arm's fingerprint, refusing to proceed if ``build`` has not been re-run since
+    this check was added -- the space's own sidecar is written by ``build``."""
+    sp = OUTD / arm / "space.npz"
+    if not sp.exists():
+        sys.exit(f"no scan space for arm {arm}: run `froc_scan.py build --arm {arm}`")
+    key = space_key(arm)
+    st = cachekey.state(sp, key)
+    if st == "stale":
+        sys.exit(f"arm {arm}: space.npz no longer matches its own fingerprint -- it was "
+                 f"edited or truncated after `build`; re-run build")
+    if st == "unkeyed":
+        cachekey.write(sp, key)        # self-describing: the key is derived from the file
+    return key
+
+
 def cmd_build(arm: str, step: int) -> None:
     T = Transcripts()
     meta = pd.read_csv(MIN2_META, sep="\t")
@@ -234,6 +273,9 @@ def cmd_build(arm: str, step: int) -> None:
                      dtype=np.int64),
         mirnas=np.array(mirnas), step=np.int64(step), bp=np.int64(bp))
     pos.to_csv(out / "positives.tsv", sep="\t", index=False)
+    # Written after the space, so every cached score can be checked against the space it
+    # was computed from rather than against the fact that a file exists.
+    cachekey.write(out / "space.npz", space_key(arm))
     print(f"arm {arm}: {len(space):,} genes  {bp:,} bp  {len(mirnas)} miRNAs  "
           f"{len(pos):,} positives  {off[-1]:,} rows at step {step}")
     print(f"  -> {out}")
@@ -251,7 +293,28 @@ def load_space(arm: str):
     return space, [str(m) for m in z["mirnas"]], int(z["step"]), int(z["bp"])
 
 
-def iter_chunks(arm: str, chunk: int = CHUNK):
+def tx_candidates(arm: str, T) -> dict[str, list]:
+    """Per gene, the transcripts whose 3'UTR contributed intervals to the scan space.
+
+    ``scan_space`` unions the 3'UTR spans of **every** transcript of a gene that appears
+    in the metadata, so a gene has no single transcript to splice along. A window centre
+    is therefore placed in the first of the gene's transcripts (sorted, for
+    determinism) that can hold it; one that no transcript can place -- an intron of all
+    of them, or too near every end to supply 275 nt either side -- is reported unplaced
+    rather than guessed at.
+    """
+    meta = pd.read_csv(MIN2_META, sep="\t")
+    sub_ = meta if arm == "all" else meta[meta.gene_location == "3UTR"]
+    out: dict[str, list] = {}
+    for tid, g in sub_[["transcript_id", "gene_id"]].drop_duplicates().itertuples(index=False):
+        k = str(tid).split(".")[0]
+        if k in T.tx:
+            out.setdefault(str(g), []).append((k, T.tx[k]))
+    return {g: [tx for _, tx in sorted(v)] for g, v in out.items()}
+
+
+def iter_chunks(arm: str, chunk: int = CHUNK, win: int = WIN,
+                spliced: bool = False):
     """Yield DataFrame[gene, noncodingRNA] chunks walking the planned row order.
 
     Sequence is cut exactly as ``build_windows.cut`` cuts a positive: 50 nt of hg38
@@ -259,11 +322,31 @@ def iter_chunks(arm: str, chunk: int = CHUNK):
     off a contig or containing a non-ACGT base are still emitted, so the row order stays
     a pure function of (space, mirnas, step); ``predict`` marks them invalid instead.
     One fetch per interval, then slicing --- a seek per window would dominate runtime.
+
+    ``spliced=True`` takes the same ``win`` nt from the **mature transcript** instead of
+    the genome, for a model trained on spliced context (``ctx_eval.py froc --spliced``).
+    The row order is unchanged -- the centres and their order are the scan space's, not
+    the sequence's -- so a spliced score vector is still read against this arm's
+    positives and validity mask. Centres no transcript can place are emitted as all-N
+    with ``placed=False``, never dropped and never back-filled from the genome: dropping
+    would shift every row after it, and a genomic fallback would quietly re-introduce
+    exactly the sequence the spliced arm exists to remove.
+
+    ``win`` wider than 50 nt cuts the *same centres* with more flank, for a model whose
+    input is longer (ctxFar, via ``ctx_eval.py froc``). The row order is a pure function
+    of (space, mirnas, step) and does not depend on it, so the two passes are
+    interchangeable row for row -- which is what lets a 550-nt score vector be read
+    against this arm's positives and its 50-nt validity mask. A wider cut can run off a
+    contig end where the 50-nt cut does not; past the end it is padded with N, the
+    context model's own training padding, because a short row would shift every row
+    after it. The 50-nt pass is left exactly as it was: it emits the short window and
+    lets ``predict`` mark it invalid.
     """
     space, mirnas, step, _ = load_space(arm)
     seqs = {m: s for m, s in mirna_table().itertuples(index=False)}
     fa = Fasta()
-    bs, bm = [], []
+    cand = tx_candidates(arm, Transcripts()) if spliced else {}
+    bs, bm, bp_ = [], [], []
     for g in sorted(space):
         c, strd, ivs = space[g]
         minus = strd == "-"
@@ -271,27 +354,51 @@ def iter_chunks(arm: str, chunk: int = CHUNK):
             cs = list(range(s, e, step))
             if not cs:
                 continue
-            block = fa.fetch(c, s - WIN, e + WIN)
-            base = s - WIN
-            win = []
-            for p in cs:
-                a = p - WIN // 2 - base
-                w = block[a:a + WIN]
-                win.append(revcomp(w) if minus else w)
+            cut, placed = [], []
+            if spliced:
+                for p in cs:
+                    w = None
+                    for tx in cand.get(g, ()):
+                        w = tx.spliced(fa, win, p)
+                        if w is not None:
+                            break
+                    placed.append(w is not None)
+                    cut.append(w if w is not None else "N" * win)
+            else:
+                block = fa.fetch(c, s - win, e + win)
+                base = s - win
+                for p in cs:
+                    # a > 0 always: the fetched margin equals the window length.
+                    a = p - win // 2 - base
+                    w = block[a:a + win]
+                    if win != WIN and len(w) < win:
+                        w = w + "N" * (win - len(w))
+                    cut.append(revcomp(w) if minus else w)
+                placed = [True] * len(cut)
             for mir in mirnas:
-                bs += win
-                bm += [seqs[mir]] * len(win)
+                bs += cut
+                bm += [seqs[mir]] * len(cut)
+                bp_ += placed
                 if len(bs) >= chunk:
-                    yield pd.DataFrame({"gene": bs, "noncodingRNA": bm})
-                    bs, bm = [], []
+                    yield pd.DataFrame({"gene": bs, "noncodingRNA": bm, "placed": bp_})
+                    bs, bm, bp_ = [], [], []
     if bs:
-        yield pd.DataFrame({"gene": bs, "noncodingRNA": bm})
+        yield pd.DataFrame({"gene": bs, "noncodingRNA": bm, "placed": bp_})
     fa.close()
 
 
 def cmd_predict(arm: str, names: list[str]) -> None:
     out = OUTD / arm
-    todo = [n for n in names if not (out / f"scores_{n}.npy").exists()]
+    key = require_space(arm)
+    todo = []
+    for n in names:
+        st = cachekey.state(out / f"scores_{n}.npy", key)
+        if st == "fresh":
+            print(f"  {n}: cached")
+            continue
+        if st != "absent":
+            print(f"  {n}: cache {st} -- rescoring")
+        todo.append(n)
     if not todo:
         print("all requested models already scored")
         return
@@ -311,9 +418,17 @@ def cmd_predict(arm: str, names: list[str]) -> None:
         rows += len(df)
         print(f"  chunk {k:>4}  rows={rows:>12,}  valid={ok.mean():.3f}", flush=True)
     for n in todo:
-        np.save(out / f"scores_{n}.npy", np.concatenate(acc[n]))
-    if not (out / "valid.npy").exists():
-        np.save(out / "valid.npy", np.concatenate(valid))
+        f = out / f"scores_{n}.npy"
+        cachekey.drop(f)                   # never a fingerprint without its array
+        np.save(f, np.concatenate(acc[n]))
+        cachekey.write(f, key)
+    # valid.npy is a mask over the same rows, so it is as space-specific as the scores:
+    # existence was the wrong test for it too.
+    v = out / "valid.npy"
+    if cachekey.state(v, key) != "fresh":
+        cachekey.drop(v)
+        np.save(v, np.concatenate(valid))
+        cachekey.write(v, key)
     print(f"scored {rows:,} rows for {', '.join(todo)} -> {out}")
 
 
@@ -426,8 +541,13 @@ def sweep(s, blk_start, is_pos, pos_rows, n_grid=N_GRID):
 
 def cmd_score(arm: str, names: list[str] | None) -> None:
     out = OUTD / arm
+    key = require_space(arm)
     ix = index_arm(arm)
-    valid = np.load(out / "valid.npy")
+    vf = out / "valid.npy"
+    if cachekey.state(vf, key) != "fresh":
+        sys.exit(f"arm {arm}: valid.npy is {cachekey.state(vf, key)} for this space -- "
+                 f"re-run `predict`, or `adopt` if the scores predate the fingerprints")
+    valid = np.load(vf)
     mb = ix["bp"] / 1e6
     pos_rows = ix["pos_rows"]
     is_pos = np.zeros(ix["n_rows"], dtype=bool)
@@ -444,7 +564,13 @@ def cmd_score(arm: str, names: list[str] | None) -> None:
           f"{ix['n_rows']:,} rows over {mb:.2f} Mb\n")
     curves, recs = [], []
     for n in have:
-        s = np.load(out / f"scores_{n}.npy")
+        sf = out / f"scores_{n}.npy"
+        st = cachekey.state(sf, key)
+        if st != "fresh":
+            print(f"  SKIP {n}: cache {st} for this scan space"
+                  f"{' -- run `adopt` or re-run predict' if st == 'unkeyed' else ''}")
+            continue
+        s = np.load(sf)
         s = np.where(valid & np.isfinite(s), s, -np.inf)
         pts = sweep(s, blk_start, is_pos, pos_rows)
         for thr, fc, rec, _, cr in pts:
@@ -468,7 +594,12 @@ def cmd_score(arm: str, names: list[str] | None) -> None:
             if not ok:
                 ok = [min(pts, key=lambda t: t[1])]
             thr, fc, rec, found, cr = max(ok, key=lambda t: t[2])
-            np.save(out / f"found_{n}_{r:g}.npy", found)
+            ff = out / f"found_{n}_{r:g}.npy"
+            cachekey.drop(ff)
+            np.save(ff, found)
+            # found_* is indexed by positive, and which positives exist is itself a
+            # function of the space, so the ladder must not mix rungs across builds.
+            cachekey.write(ff, key)
             hit = int(found.sum())
             recs.append(dict(arm=arm, predictor=n, fp_ratio=r, threshold=thr,
                              false_calls=fc, false_calls_per_mb=fc / mb,
@@ -495,6 +626,7 @@ def cmd_ladder(arm: str, names: list[str] | None) -> None:
     one arbitrary draw.
     """
     out = OUTD / arm
+    key = require_space(arm)
     ix = index_arm(arm)
     genes = ix["genes"]
     pg = ix["pos_gene"]            # gene index per kept positive, aligned with pos_rows
@@ -511,7 +643,12 @@ def cmd_ladder(arm: str, names: list[str] | None) -> None:
     for n in have:
         for b in FP_RATIOS:
             f = out / f"found_{n}_{b:g}.npy"
-            if not f.exists():
+            st = cachekey.state(f, key)
+            if st == "absent":
+                continue
+            if st != "fresh":
+                print(f"  SKIP {n} @ {b:g}x: cache {st} for this scan space "
+                      f"-- re-run `score`")
                 continue
             found = np.load(f)
             tally = {r: [] for r in rungs}
@@ -544,12 +681,61 @@ def cmd_ladder(arm: str, names: list[str] | None) -> None:
     print(f"\n-> results/viral_froc_ladder_{arm}.csv")
 
 
+# ----------------------------------------------------------------------- adopt
+def cmd_adopt(arm: str, dry: bool = False) -> None:
+    """Key this arm's cached arrays to the current scan space without rescoring it.
+
+    The assertion -- unverifiable here -- is that the arrays were produced from the space
+    now on disk. For this arm it is testable by hand and was tested: rebuilding the space
+    reproduced all seven ``space.npz`` arrays and ``positives.tsv`` byte for byte. The
+    alternative is 11.5 h of rescoring, which is why adoption exists at all.
+
+    Lengths are checked, since they are the one thing that can be: a score vector must
+    have one entry per planned row, and a ``found_*`` vector one per mapped positive.
+    """
+    out = OUTD / arm
+    key = require_space(arm)
+    ix = index_arm(arm)
+    want = {"scores": ix["n_rows"], "valid": ix["n_rows"],
+            "found": len(ix["pos_rows"])}
+    print(f"adopt: arm {arm}, {ix['n_rows']:,} planned rows, "
+          f"{len(ix['pos_rows']):,} mapped positives."
+          f"{'  (dry run)' if dry else ''}\n")
+    keyed = refused = already = 0
+    for f in sorted(list(out.glob("scores_*.npy")) + list(out.glob("found_*.npy"))
+                    + [out / "valid.npy"]):
+        if not f.exists():
+            continue
+        st = cachekey.state(f, key)
+        if st == "fresh":
+            already += 1
+            continue
+        n, exp = len(np.load(f)), want[f.name.split("_")[0].replace(".npy", "")]
+        if st == "stale" or n != exp:
+            why = "fingerprint differs" if st == "stale" else f"{n:,} vs {exp:,} rows"
+            print(f"  REFUSED {f.name:44} {why}")
+            refused += 1
+            continue
+        if not dry:
+            cachekey.write(f, key)
+        print(f"  keyed   {f.name:44} n={n:,}")
+        keyed += 1
+    print(f"\nkeyed {keyed}, already keyed {already}, refused {refused}")
+    if refused:
+        print("A refused array cannot be salvaged: delete it and re-run `predict`.")
+    elif keyed and not dry:
+        print("Re-run `score` and `ladder`: they should reproduce the three "
+              "results/viral_froc_*.csv tables exactly, which is the check.")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=["build", "predict", "score", "ladder"])
+    ap.add_argument("cmd", choices=["build", "predict", "score", "ladder", "adopt"])
     ap.add_argument("names", nargs="*")
     ap.add_argument("--arm", default="utr3", choices=["utr3", "all"])
     ap.add_argument("--step", type=int, default=STEP)
+    ap.add_argument("--dry-run", action="store_true",
+                    help="adopt: report what would be keyed, change nothing")
     a = ap.parse_args()
     if a.cmd == "build":
         cmd_build(a.arm, a.step)
@@ -557,6 +743,8 @@ def main() -> None:
         cmd_predict(a.arm, a.names or ["MRESeeker", "Seed6mer", "Random"])
     elif a.cmd == "score":
         cmd_score(a.arm, a.names or None)
+    elif a.cmd == "adopt":
+        cmd_adopt(a.arm, a.dry_run)
     else:
         cmd_ladder(a.arm, a.names or None)
 

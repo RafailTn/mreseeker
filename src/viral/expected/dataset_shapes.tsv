@@ -1,9 +1,13 @@
 dataset	n	n_positive	n_mirnas	n_windows
-viral_twin	16824	8412	53	8113
-viral_siteswap	16824	8412	53	16283
-viral_provenance	16824	8412	53	16283
+viral_twin	16822	8411	53	8112
+viral_siteswap	16824	8412	53	16285
+viral_provenance	16824	8412	53	16285
 host_twin	2818	1409	22	1400
 microt_twin	5494	2747	23	2643
 kshv_hyb_twin	53020	26510	22	25716
 kshv_hyb_min2_twin	21754	10877	21	10574
 hosthyb_twin	59540	29770	305	28597
+microt_spliced_twin	4798	2399	23	2310
+kshv_hyb_spliced_twin	48460	24230	22	23492
+kshv_hyb_min2_spliced_twin	19724	9862	21	9584
+hosthyb_spliced_twin	54708	27354	297	26270

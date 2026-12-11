@@ -34,6 +34,14 @@ GTF = os.environ.get("GENCODE_GTF",
 CACHE_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "viral" / "ref"
 
 
+_COMP = str.maketrans("ACGTNacgtn", "TGCANtgcan")
+
+
+def _rc(s: str) -> str:
+    """Reverse complement. Local so this module stays free of genome.py imports."""
+    return s.translate(_COMP)[::-1]
+
+
 class Transcript:
     """One transcript: exons in genomic order, plus the CDS extent if it has one.
 
@@ -73,6 +81,51 @@ class Transcript:
                 d = off - c
                 return lo + d if self.strand == "+" else hi - 1 - d
         return None
+
+    def to_transcript(self, gpos: int) -> int | None:
+        """1-based transcript position of 0-based genomic position *gpos*, or None.
+
+        The inverse of :meth:`to_genome`. None when *gpos* falls in an intron or outside
+        the transcript, which is the caller's signal that the site cannot be placed in
+        spliced space at all.
+        """
+        for (lo, hi), c in zip(self.exons, self._cum):
+            if lo <= gpos < hi:
+                d = gpos - lo if self.strand == "+" else hi - 1 - gpos
+                return c + d + 1
+        return None
+
+    def spliced(self, fa, win: int, gmid: int) -> str | None:
+        """A *win*-nt window of **spliced** sequence centred on genomic position *gmid*.
+
+        Returns the mRNA 5'->3', so it is directly comparable with
+        ``build_windows.cut``, which cuts the same window genomically and reverse
+        complements on the minus strand. The centre is placed at the same offset the
+        genomic cut puts it: ``cut`` fetches ``[mid-win//2, mid+win//2)`` and then
+        revcomps, so the centre base lands at index ``win//2`` on the plus strand and
+        ``win - 1 - win//2`` on the minus strand. None when the site is intronic or the
+        window would run off either end of the transcript -- padding it would invent
+        sequence, and falling back to genomic silently would defeat the comparison.
+        """
+        tm = self.to_transcript(gmid)
+        if tm is None:
+            return None
+        off = win // 2 if self.strand == "+" else win - 1 - win // 2
+        t0 = tm - off                                   # 1-based first position
+        if t0 < 1 or t0 + win - 1 > self.length:
+            return None
+        seq = []
+        for (lo, hi), c in zip(self.exons, self._cum):
+            n = hi - lo
+            a0, b0 = max(t0 - 1, c), min(t0 - 1 + win, c + n)
+            if a0 >= b0:
+                continue
+            if self.strand == "+":
+                seq.append(fa.fetch(self.chrom, lo + (a0 - c), lo + (b0 - c)))
+            else:
+                seq.append(_rc(fa.fetch(self.chrom, hi - (b0 - c), hi - (a0 - c))))
+        out = "".join(seq)
+        return out if len(out) == win else None
 
     def exon_of(self, tpos: int) -> int | None:
         """Index into ``exons`` (transcript order) holding 1-based position *tpos*."""

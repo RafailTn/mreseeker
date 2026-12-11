@@ -88,7 +88,7 @@ def main() -> None:
     if not CSV.exists():
         raise SystemExit(f"{CSV} not found; run src/viral/eval_viral.py score first")
     df = pd.read_csv(CSV)
-    preds = [p for p in [OURS, "TargetScanCnn_McGeary2019", "Seed7mer", "Random"]
+    preds = [p for p in [OURS, "TargetScanCnn_McGeary2019", "Seed6mer", "Random"]
              if p in set(df.predictor)]
     strata = [s for s in STRATA if s in set(df.stratum)]
 

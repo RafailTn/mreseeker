@@ -22,7 +22,7 @@ same 2243 interactions a uniform-random predictor clears microT-CNN's reported r
 both of its thresholds, which is what reporting recall without negatives costs. Scored on
 the **authors' own chimeric reads** (GSE101978) rather than on TarBase v9's rendering of
 them, MRESeeker reaches twin AUC 0.82 overall on KSHV miRNA sites with >=2 chimeric reads
-(0.85 3'UTR, 0.80 CDS, 0.78 seed-free) against 0.67 for TargetScanCnn, 0.56 for a 7mer seed
+(0.85 3'UTR, 0.80 CDS, 0.78 seed-free) against 0.67 for TargetScanCnn, 0.58 for a 6mer seed
 rule and 0.49 for random. On human miRNAs from the *same* libraries, cells and protocol it
 scores 0.78, so viral miRNAs are if anything the easier case -- there is no viral deficit --
 and 20 of the 22 KSHV miRNAs are novel to its training seeds. Getting there required
@@ -33,6 +33,9 @@ on that export. A KSHV deletion mutant confirms the miRNA-to-site assignment end
 gene-level arm over EBV+KSHV pairs, where the question is only whether a gene is a target
 at all, separates far less well (AUROC 0.60 vs 0.56 and a validated 0.50 random floor);
 see `results/viral/README.md` for the findings and `src/viral/README.md` for data provenance.
+The inputs that are not publicly fetchable, with the derived site sets and prediction
+caches, are deposited at [10.5281/zenodo.25053508](https://doi.org/10.5281/zenodo.25053508);
+`bash src/viral/fetch_data.sh` downloads them.
 
 Data: miRBench (Gresova et al., 2025), built on the AGO2 chimeric eCLIP of
 Manakov et al. (2022).

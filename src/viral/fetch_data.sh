@@ -13,7 +13,7 @@ mkdir -p "$REF"
 #    the list of EBV/KSHV miRNA names the TarBase crawl iterates over.
 if [[ ! -s "$REF/mature.fa" ]]; then
   echo "-> miRBase mature.fa"
-  curl -fsSL -o "$REF/mature.fa.tmp" "https://www.mirbase.org/download/mature.fa"
+  curl -fsSL --retry 3 --retry-delay 2 -o "$REF/mature.fa.tmp" "https://www.mirbase.org/download/mature.fa"
   mv "$REF/mature.fa.tmp" "$REF/mature.fa"
 fi
 n=$(grep -cE '^>(ebv|kshv)-' "$REF/mature.fa")
@@ -51,7 +51,7 @@ if [ -s "$SUPP" ]; then
 else
   echo "fetching microT-CNN supplementary data (Europe PMC, PMC11685103) ..."
   tmp="$(mktemp -d)"
-  curl -fsSL -o "$tmp/supp.zip" \
+  curl -fsSL --retry 3 --retry-delay 2 -o "$tmp/supp.zip" \
     "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC11685103/supplementaryFiles"
   unzip -q -o -j "$tmp/supp.zip" "supplementary_data_table_bbae678.xlsx" -d "$REF"
   rm -rf "$tmp"
@@ -108,12 +108,140 @@ if [ -s "$EBV/ppat.1009217.s015.xlsx" ]; then
 else
   echo "-> Ungerleider 2021 hybrid tables (Europe PMC, PMC8130916)"
   tmp="$(mktemp -d)"
-  curl -fsSL -o "$tmp/supp.zip" \
+  curl -fsSL --retry 3 --retry-delay 2 -o "$tmp/supp.zip" \
     "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC8130916/supplementaryFiles"
   unzip -q -o -j "$tmp/supp.zip" "ppat.1009217.s015.xlsx" -d "$EBV"
   rm -rf "$tmp"
   [ -s "$EBV/ppat.1009217.s015.xlsx" ] || {
     echo "ERROR: s015.xlsx not in the Europe PMC zip" >&2; exit 1; }
+fi
+
+# --- the data deposit ---------------------------------------------------------
+# Four files cannot be rebuilt from any public source (see "Data availability" in
+# results/viral/README.md for why):
+#
+#   data/mirbench_orig/manakov_{test,leftout}.tsv  re-centred, ARTIFACT-dropped
+#       derivatives of the miRBench v6 splits -- NOT the public Zenodo files; the
+#       test split shares only ~177k of its 324 171 rows with the published copy
+#   data/viral/tarbase_{viral,host}_sites.tsv      output of a two-step crawl of a
+#       TarBase v9 API host that will not outlive publication
+#
+# They are deposited, together with the derived site sets and the prediction caches
+# that make verification cheap, at Zenodo 10.5281/zenodo.25053508 (CC-BY-4.0, 78 MB).
+# Downloaded only when one of them is missing. The checksum is verified before the
+# archive is opened; the archive expands to data/ under the repository root.
+# Set MRESEEKER_VIRAL_DEPOSIT to a local copy of the tarball to skip the download.
+DEP_DOI="10.5281/zenodo.25053508"
+DEP_URL="https://zenodo.org/records/25053508/files/mreseeker_viral_data_v1.tar.gz"
+DEP_SHA="e46dc1bea7921137b2535ca471babc81050484bca24c464afc0efe772de76b48"
+need_dep=0
+for f in data/mirbench_orig/manakov_test.tsv data/mirbench_orig/manakov_leftout.tsv \
+         data/viral/tarbase_viral_sites.tsv data/viral/tarbase_host_sites.tsv; do
+  [[ -s "$ROOT/$f" ]] || need_dep=1
+done
+if [[ "$need_dep" == 1 ]]; then
+  TAR="${MRESEEKER_VIRAL_DEPOSIT:-$ROOT/data/viral/mreseeker_viral_data_v1.tar.gz}"
+  if [[ ! -s "$TAR" ]]; then
+    echo "-> data deposit $DEP_DOI (78 MB)"
+    mkdir -p "$(dirname "$TAR")"
+    if ! curl -fL --retry 3 --retry-delay 2 --progress-bar -o "$TAR.part" "$DEP_URL?download=1"; then
+      rm -f "$TAR.part"
+      cat >&2 <<MSG
+ERROR: could not download the data deposit from
+  https://doi.org/$DEP_DOI
+Download mreseeker_viral_data_v1.tar.gz by hand and either unpack it at
+  $ROOT
+or point MRESEEKER_VIRAL_DEPOSIT at the tarball and re-run this script.
+MSG
+      exit 1
+    fi
+    mv "$TAR.part" "$TAR"
+  fi
+  got=$(sha256sum "$TAR" | cut -d' ' -f1)
+  if [[ "$got" != "$DEP_SHA" ]]; then
+    echo "ERROR: deposit checksum mismatch for $TAR" >&2
+    echo "  expected $DEP_SHA" >&2
+    echo "  got      $got" >&2
+    echo "Delete it and re-run, or check the Zenodo record for a newer version." >&2
+    exit 1
+  fi
+  echo "   deposit sha256 OK; unpacking into $ROOT/data/"
+  tar -xzf "$TAR" -C "$ROOT"
+fi
+
+# --- TarBase v9 bulk export (cross-check, not the source) ---------------------
+# The TarBase arm is built by src/viral/fetch_tarbase_viral.py, a two-step crawl of the
+# API: interactions, then the experimental setups behind each pair. The bulk export below
+# is fetched as an INDEPENDENT CHECK on that crawl, not as its replacement, because it
+# cannot replace it:
+#   * it is a superset -- restricted to the same 60 miRNA names it carries 24 894 site
+#     keys against the crawl's 16 751, and every one of the crawl's keys is present in it
+#     (0 crawl-only), so the crawl is a faithful subset but of unexplained extent; and
+#   * it lacks the per-setup fields the pipeline filters and strata on -- no `method_type`,
+#     `validation`, `year`, `first_author` or `treatment`, and `is_chimeric` is derived
+#     from the method, which is what build_windows.py and the host-control pooling use.
+# Swapping the arm onto it would change the row population by a third and move R2, so it
+# is kept only for the subset check reported in results/viral/README.md.
+TB="$ROOT/data/viral/tarbase_bulk"
+mkdir -p "$TB"
+if [ -s "$TB/Viral_species_TarBase-v9.tsv.gz" ]; then
+  echo "   tarbase bulk: $TB/Viral_species_TarBase-v9.tsv.gz"
+else
+  echo "-> TarBase v9 viral bulk export (cross-check)"
+  curl -fsSL --retry 3 -o "$TB/Viral_species_TarBase-v9.tsv.gz.tmp" \
+    "https://dianalab.e-ce.uth.gr/tarbasev9/data/Viral_species_TarBase-v9.tsv.gz" \
+    && mv "$TB/Viral_species_TarBase-v9.tsv.gz.tmp" "$TB/Viral_species_TarBase-v9.tsv.gz" \
+    || { rm -f "$TB/Viral_species_TarBase-v9.tsv.gz.tmp"
+         echo "   WARNING: bulk export unreachable; the cross-check is skipped." >&2
+         echo "   The TarBase arm itself does not depend on it." >&2; }
+fi
+
+# --- re-centred miRBench splits ----------------------------------------------
+# Two roles, both load-bearing for published numbers:
+#   * make_negatives.py draws the `siteswap` decoy pool from them (the "distinct human
+#     AGO2-bound 50-nt windows" it reports), and
+#   * eval_viral.py samples CALIB_N rows of manakov_test to set the matched-FPR operating
+#     points in results/viral_microt_fpr_sweep.csv.
+#
+# Asserted, not downloaded, and unlike hg38 this one cannot be fetched from upstream.
+# They are **re-centred, ARTIFACT-dropped derivatives** of the miRBench v6 splits, built
+# by this project outside src/viral/, and they are NOT the public Zenodo files: against
+# AGO2_eCLIP_Manakov2022_test.tsv.gz (Zenodo 14734014) the test split shares only ~177k
+# of its 324 171 rows, because the windows were re-centred -- same 50-nt length, different
+# sequence. Fetching the Zenodo file here would therefore silently substitute a different
+# dataset and move every matched-FPR and siteswap number.
+#
+# Fetched by the data-deposit block above (Zenodo 10.5281/zenodo.25053508); this
+# assertion is the verification step. See "Data availability" in results/viral/README.md.
+MB="$ROOT/data/mirbench_orig"
+missing=0
+for f in manakov_test manakov_leftout; do
+  [[ -s "$MB/$f.tsv" ]] || missing=1
+done
+if [[ "$missing" == 0 ]]; then
+  echo "   re-centred miRBench splits: $(wc -l < "$MB/manakov_test.tsv") / $(wc -l < "$MB/manakov_leftout.tsv") lines"
+else
+  cat >&2 <<MSG
+ERROR: missing re-centred miRBench splits in
+  $MB
+Expected manakov_test.tsv (324 171 rows) and manakov_leftout.tsv (20 054 rows),
+four columns: gene, noncodingRNA, noncodingRNA_fam, label.
+
+These are NOT the public miRBench v6 files -- they are this project's re-centred,
+ARTIFACT-dropped derivatives, and the public Zenodo copies will NOT reproduce the
+published numbers. They ship in the data deposit:
+
+  https://doi.org/10.5281/zenodo.25053508
+
+which the block above downloads automatically; getting here means that failed, the
+archive was unpacked somewhere other than the repository root, or this path points at a
+checkout that does not have them.
+
+Without them: eval_viral.py cannot build its 'calib' set, so the matched-FPR columns and
+results/viral_microt_fpr_sweep.csv are unavailable, and make_negatives.py cannot build
+the 'siteswap' arm. The twin arms, the gene-level arm and the FROC arm are unaffected.
+MSG
+  exit 1
 fi
 
 # --- GENCODE annotation -------------------------------------------------------
