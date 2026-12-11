@@ -74,9 +74,10 @@ SETS = ["viral_twin", "viral_siteswap", "viral_provenance", "host_twin", "microt
         # with the 50 nt taken from the mature transcript instead of the genome. Parallel
         # to the four coordinate-sound sets, never replacing them -- the genomic cut is
         # what every published number in results/viral/ uses, and what makes the
-        # cross-set comparison in R2 valid. The TarBase-derived sets (viral_*, host_twin)
+        # cross-set comparison with the TarBase sets valid. Those sets (viral_*, host_twin)
         # get no spliced twin: their coordinates are in the wrong space to begin with
-        # (R2), so splicing them would be lifting a broken coordinate into a cleaner
+        # (results/viral/README.md, Methods: coordinate provenance), so splicing them
+        # would be lifting a broken coordinate into a cleaner
         # space and reporting the result as an improvement.
         "microt_spliced_twin", "kshv_hyb_spliced_twin",
         "kshv_hyb_min2_spliced_twin", "hosthyb_spliced_twin"]

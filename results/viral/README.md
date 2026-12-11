@@ -45,7 +45,7 @@ the benchmark circular. Provenance and processing: [`src/viral/README.md`](../..
 | source | evidence | scope | used as |
 | --- | --- | --- | --- |
 | GSE101978 `.hyb` (Gay 2018, PMID 29386283) | qCLASH chimeric reads | KSHV, TIVE-LTC | **primary** site set + host control + knockout control |
-| TarBase v9 | curated MREs | EBV + KSHV | secondary site set (coordinate-level; see §R2) |
+| TarBase v9 | curated MREs | EBV + KSHV | secondary site set (coordinate-level; see Methods, coordinate provenance) |
 | microT-CNN suppl. `Figure4` (PMC11685103) | the 2 789 sites of the only prior evaluation | EBV + KSHV | like-for-like comparison |
 | Ungerleider 2021 suppl. (PMID 33956915) | (miRNA, gene) pairs, no coordinates | EBV + KSHV | gene-level arm |
 | Manakov AGO2 eCLIP | human sites | human | threshold calibration, held out |
@@ -109,29 +109,14 @@ exactly as designed.
 **Comparators.** TargetScanCnn (McGeary 2019), a canonical 6mer seed rule, and a
 uniform-random predictor, all run through miRBench on identical windows.
 
-## Results
+### Coordinate provenance: why the primary coordinates are read-anchored, not TarBase's
 
-### R1 — Primary: KSHV chimeric reads
-
-Twin AUC on `kshv_hyb_min2_twin` (sites with ≥2 chimeric reads); CI for MRESeeker.
-
-| stratum | n pairs | **MRESeeker** | TargetScanCnn | Seed6mer | Random |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| all | 21 754 | **0.815** [.807,.822] | 0.674 | 0.576 | 0.493 |
-| 3'UTR | 5 144 | **0.852** [.837,.865] | 0.688 | 0.593 | 0.481 |
-| CDS | 15 188 | **0.803** [.794,.812] | 0.668 | 0.572 | 0.496 |
-| seed-free | 18 138 | **0.779** [.771,.788] | 0.614 | 0.493 | 0.495 |
-| seed-novel | 20 952 | **0.811** [.803,.818] | 0.670 | 0.574 | 0.492 |
-| seed-shared | 802 | **0.923** [.895,.948] | 0.798 | 0.591 | 0.519 |
-
-MRESeeker leads in every stratum by ≈0.14. Requiring ≥2 reads raises every number slightly
-over the unfiltered set (0.806 all), the direction expected if the signal is real.
-
-**Host control.** The same construction applied to *human* miRNAs from the same libraries
-gives MRESeeker 0.776 and TargetScanCnn 0.684. Viral miRNAs are therefore not the harder
-case, and MRESeeker's margin is **wider** on viral miRNAs than on host ones.
-
-### R2 — Coordinate provenance determines the result
+A methods decision with a measurement behind it, so the measurement is given in full. It
+is the justification for scoring the primary sets on coordinates re-derived from the
+chimeric reads rather than on the published ones, and for the spliced-window control in
+R5. Nothing is removed from the evaluation by placing it here: the site sets it rules out
+are still built, scored and pinned, and `viral_twin` remains the uncurated end of the
+curation axis throughout the Results. What follows is why it is not the primary.
 
 The same model scores 0.815 on read-anchored coordinates and 0.527 on TarBase's coordinates
 **for the same experiment**. All 1 550 of TarBase's chimeric KSHV rows come from a single
@@ -255,7 +240,30 @@ whatever the reads say.
 **Recommendation: use TarBase for interactions and primary `.hyb` tables for coordinates.**
 
 
-### R3 — Comparison with the only prior published evaluation
+
+## Results
+
+### R1 — Primary: KSHV chimeric reads
+
+Twin AUC on `kshv_hyb_min2_twin` (sites with ≥2 chimeric reads); CI for MRESeeker.
+
+| stratum | n pairs | **MRESeeker** | TargetScanCnn | Seed6mer | Random |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| all | 21 754 | **0.815** [.807,.822] | 0.674 | 0.576 | 0.493 |
+| 3'UTR | 5 144 | **0.852** [.837,.865] | 0.688 | 0.593 | 0.481 |
+| CDS | 15 188 | **0.803** [.794,.812] | 0.668 | 0.572 | 0.496 |
+| seed-free | 18 138 | **0.779** [.771,.788] | 0.614 | 0.493 | 0.495 |
+| seed-novel | 20 952 | **0.811** [.803,.818] | 0.670 | 0.574 | 0.492 |
+| seed-shared | 802 | **0.923** [.895,.948] | 0.798 | 0.591 | 0.519 |
+
+MRESeeker leads in every stratum by ≈0.14. Requiring ≥2 reads raises every number slightly
+over the unfiltered set (0.806 all), the direction expected if the signal is real.
+
+**Host control.** The same construction applied to *human* miRNAs from the same libraries
+gives MRESeeker 0.776 and TargetScanCnn 0.684. Viral miRNAs are therefore not the harder
+case, and MRESeeker's margin is **wider** on viral miRNAs than on host ones.
+
+### R2 — Comparison with the only prior published evaluation
 
 microT-CNN (*Brief Bioinform* 26(1):bbae678, 2025) is the sole published evaluation of any
 model on viral-miRNA→human targeting. It reports recall on positives only, with no
@@ -290,7 +298,7 @@ of four on twin AUC. Only the matched-FPR columns support a cross-model comparis
 negative-free evaluation cannot enter them, having no FPR. Seed6mer is flat because it is
 binary — a single operating point (0.6% FPR, 5.3% recall) that cannot be loosened.
 
-### R4 — Gene-level arm (does this gene interact at all?)
+### R3 — Gene-level arm (does this gene interact at all?)
 
 Most published viral-miRNA evidence has no coordinates. `eval_transcript.py` therefore scores
 every 50-nt window of a gene's longest 3'UTR and takes the maximum as the pair's score.
@@ -307,7 +315,7 @@ It is also the weakest evidence here — a pair can be genuine while no 3'UTR wi
 the site, since ~76% of chimeric footprints fall outside the 3'UTR. Read as coverage of
 non-site-level evidence, not as a headline.
 
-### R5 — Free-response scan: where are the sites, in whole 3'UTRs?
+### R4 — Free-response scan: where are the sites, in whole 3'UTRs?
 
 Twin AUC asks a model to rank one positive window above one matched decoy. That is the
 right test for discrimination, but it is not the task anyone runs: there you are handed a
@@ -357,7 +365,7 @@ the first N positives exposed each model had found. Recall per rung is flat to t
 decimals (MRESeeker at ≤10×P: 0.370, 0.369, 0.370, 0.369, 0.368 across rungs 500–2 500),
 so there is no depth dependence to report — the ladder's content is its slope.
 
-### R6 — Does the genomic window convention cost anything? (spliced-window control)
+### R5 — Does the genomic window convention cost anything? (spliced-window control)
 
 Every window in this folder is cut from genomic hg38 around the MRE midpoint, so a site
 near an exon boundary gets intronic bases that are not in the mature mRNA. `spliced_windows.py`
@@ -417,7 +425,7 @@ The spliced sets are scored and pinned alongside the rest (`results/viral_evalua
 92 rows; `src/viral/expected/viral_evaluation.tsv`), so the control is reproducible rather
 than a one-off check. Adding them left all 141 pre-existing rows bit-identical.
 
-### R7 — Does 550 nt of context help on viral targets? (`ctxFar`)
+### R6 — Does 550 nt of context help on viral targets? (`ctxFar`)
 
 Every model above reads the labelled 50-nt window. `ctxFar` reads 550 nt: an anchored
 readout over the same window, plus a context branch restricted to sequence **beyond
@@ -436,7 +444,6 @@ MRESeeker's cached predictions are restricted to exactly the rows ctxFar saw:
 | `kshv_hyb_twin` | 26 510 | 0.785 | **0.806** | −0.0204 | [−0.025, −0.016] | p < 1e-4 |
 | `hosthyb_twin` | 29 770 | 0.765 | **0.776** | −0.0115 | [−0.016, −0.007] | p < 1e-4 |
 | `microt_twin` | 2 747 | 0.627 | 0.630 | −0.0029 | [−0.019, +0.013] | p = 0.76 |
-| `host_twin` | 1 409 | 0.562 | 0.551 | +0.0114 | [−0.015, +0.040] | p = 0.45 |
 | `viral_twin` | 8 411 | 0.529 | 0.527 | +0.0020 | [−0.010, +0.013] | p = 0.73 |
 | `kshv_hyb_min2_twin`, 3'UTR only | 2 572 | 0.827 | **0.852** | −0.0249 | [−0.039, −0.011] | p = 4e-4 |
 | `viral_twin`, 3'UTR only | 236 | 0.742 | 0.695 | +0.0466 | [−0.004, +0.102] | p = 0.11 |
@@ -455,7 +462,8 @@ and applied to sites that are ~25:1 CDS here, and the deficit is largest exactly
 MRESeeker is strongest. The useful reading is the negative one: **the curation axis is a
 property of the data, not of the architecture.** ctxFar reproduces the same ordering --
 `kshv_hyb_min2` 0.80 > `hosthyb` 0.76 > `microt` 0.63 > `host` 0.56 > `viral` 0.53 -- with a
-different input length, a different readout and a different training subset. R2's conclusion
+different input length, a different readout and a different training subset. The
+coordinate-provenance conclusion in Methods
 does not depend on which of the two models is used to reach it.
 
 Two cross-checks fell out of this. MRESeeker's twin AUC on the ctx-restricted rows of every
@@ -471,9 +479,9 @@ The `calibration` column records which table each threshold came from. Full set 
 per predictor, per stratum, in `results/viral_ctx550.csv`: APS, AUROC, twin AUC with
 bootstrap CI and exact binomial p, and recall at 0.5 / 0.7 / Youden / 10% FPR.
 
-#### R7b — the same model in the free-response scan, with spliced context
+#### R6b — the same model in the free-response scan, with spliced context
 
-The twin arm asks for a ranking against one decoy. The scan (R5) asks the harder question
+The twin arm asks for a ranking against one decoy. The scan (R4) asks the harder question
 with every window competing, and it is the test ctxFar is best suited to: the `utr3` arm
 scans whole 3'UTRs, which is the region it was trained on. Context here is cut from the
 **mature transcript**, not hg38 -- a genomic cut would cross introns in a multi-exon 3'UTR,
@@ -496,7 +504,7 @@ factor. Both are given:
 
 **At the budgets that mean anything, the two are level.** On the positives both models can
 see, ctxFar is within 0.003 of MRESeeker at 0.1x and 1x, marginally ahead at 10x (0.375 vs
-0.372), and behind only at 100x (0.612 vs 0.655) -- the regime R5 already describes as a
+0.372), and behind only at 100x (0.612 vs 0.655) -- the regime R4 already describes as a
 measurement rather than a usable operating point, since precision there is ~1%. Both stay
 far above TargetScanCnn at every budget (its best is 0.374, which ctxFar passes at a budget
 ten times tighter) and far above the seed rule.
@@ -505,7 +513,7 @@ The ladder agrees. At 1x P, rung 2 500: ctxFar 372.8 positives found against MRE
 457.1 raw, which is 461 once divided by the 0.808 ceiling -- level. At 10x P: 758.2 raw,
 938 adjusted, against 920.5.
 
-So the extra 500 nt neither helps nor hurts in the scan. Read together with R7, the picture
+So the extra 500 nt neither helps nor hurts in the scan. Read together with R6, the picture
 is consistent: **context does not add detectable information about these sites**, under
 either the twin question or the free-response one, and with the context supplied in the form
 the model was trained on. The curation axis, not the architecture, is what moves the result.
@@ -522,6 +530,7 @@ numbers are untouched.
 | --- | --- | --- |
 | **ΔmiR-K12-11 mutant** | validates miRNA→site assignment experimentally | miR-K12-11 reads: UI 16 / WT 6 481 / **D11 10** — a 650× drop, while miR-K12-3-5p (11/13 094/7 456) and miR-K12-4-3p (15/10 967/3 868) persist |
 | **Host-miRNA arm** | separates "fails on viral miRNAs" from "fails on this assay" | viral 0.806 > host 0.776 ⇒ no viral-specific failure |
+| ~~TarBase host arm~~ | superseded: same purpose, weaker design | `host_twin` pools two PMIDs through TarBase, where `hosthyb_twin` is matched on library, cell line and protocol; still built and scored (`results/viral_evaluation.csv`), no longer shown |
 | **Random floor** | detects leakage in the twin construction | 0.493–0.501, `twin_p` = 0.917 / 0.145 / 0.664 on the three new sets |
 | **Seed6mer floor** | confirms seed strata behave | 0.493 on seed-free — its arithmetic floor, positives have no 6mer and 98.5% of pairs tie (see Methods) — and 0.617 on seed-shared |
 | **Seed enrichment vs shuffled miRNAs** | model-independent check that sites are real | 9.5–14.2× on hybrids; ~2× on TarBase |
@@ -555,14 +564,14 @@ confirms the miRNA-to-site assignment end to end.
   windows, which is what distinguishes corrupted input from a model weakness, and the
   comparison cannot be an artifact of the twin design because a pair's positive and decoy
   share one window sequence. The convention is applied identically to all sets, which is
-  what makes the cross-set comparison in R2 valid. **Cutting the window from spliced
+  what makes the cross-set comparison with the TarBase sets valid. **Cutting the window from spliced
   sequence instead changes nothing measurable** — see R6, which tests it directly. The
   apparent penalty is site selection, not sequence: it is carried by the sites whose
   *midpoint* is intronic, which no choice of window can rescue.
 - **10.5% of the microT sites are intronic on their own transcript.** 289 of 2 747 are
   labelled CDS by microT-CNN yet fall in no exon of the `transcript_id` they name, and only
   21.1% are rescued by another isoform of the same gene. This is *not* the coordinate-space
-  error of R2 — 98.3% lie within one spliced length of the 5' end against 98.9% of exonic
+  coordinate-space error documented in Methods — 98.3% lie within one spliced length of the 5' end against 98.9% of exonic
   controls, so that diagnostic does not separate them — and most likely reflects annotation
   drift in their pipeline. They score 0.574, and are retained in `all` rather than dropped.
 - **FDR figures are set-specific.** Twin sets are balanced 50/50 by construction; at a
@@ -626,7 +635,7 @@ pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/e
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/eval_transcript.py score
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/check_expected.py
 
-# free-response arm (R5). predict is the expensive step: MRESeeker ~40 min,
+# free-response arm (R4). predict is the expensive step: MRESeeker ~40 min,
 # TargetScanCnn ~11.5 h at 145 rows/s over 5 977 100 rows.
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/froc_scan.py build   --arm utr3
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/froc_scan.py predict MRESeeker Seed6mer Random --arm utr3

@@ -122,7 +122,8 @@ thing across every set in this folder; the pre-v47 labels are kept at
 `microt_meta.tsv.preV47`. This moves only which stratum a site is counted in (CDS
 2 373 → 2 074 pairs, 3'UTR 374 → 381), never a score. Re-stratification is **not** applied
 to `viral_meta.tsv`, where 87.9% of labels would change: those coordinates are in the wrong
-space to begin with (see R2 in `results/viral/README.md`), so relabelling them would dress a
+space to begin with (see Methods, coordinate provenance, in `results/viral/README.md`), so
+relabelling them would dress a
 coordinate defect up as an annotation difference.
 
 ### 3c. TarBase v9 → `tarbase_viral_sites.tsv` (19 051)
@@ -134,7 +135,7 @@ applied later** by `build_windows.py --methods chimeric`, giving the 8 412 score
 only chimeric methods read out a miRNA and its site in one molecule. `--pubmed` and
 `--max-pairs` exist to make the *host* crawl affordable.
 
-**Use for interactions, not coordinates** — see results §R2.
+**Use for interactions, not coordinates** — see results, Methods, coordinate provenance.
 
 ### 3d. TarBase host control → `tarbase_host_sites.tsv` (1 820)
 
@@ -187,7 +188,7 @@ column is recomputable without re-running miRBench.
 All four predictors are scored over the full space. `predict` is the cost: MRESeeker runs
 at ~2 700 rows/s (~40 min) and TargetScanCnn at ~145 rows/s (~11.5 h, measured 142-147
 across runs), so the two are launched separately and `score` picks up whichever score
-arrays exist. Results and reading guidance: `results/viral/README.md` §R5.
+arrays exist. Results and reading guidance: `results/viral/README.md` §R4.
 
 Only 2 567 of the 2 573 `utr3` positives land on a scanned window; the 6 that do not sit
 outside the merged 3'UTR union of the transcripts kept, and are excluded rather than
@@ -220,7 +221,7 @@ has no transcript position at all, and a window running off a transcript end wou
 invent sequence. `src_row` records each kept row's index in the genomic table, which is what
 lets the paired comparison restrict the genomic set to the same rows rather than compare
 against a different row population -- the distinction that turns out to carry the entire
-apparent effect (`results/viral/README.md` §R6).
+apparent effect (`results/viral/README.md` §R5).
 
 **The gate that makes this trustworthy:** where a genomic window is *already* fully exonic,
 the spliced cut must reproduce it byte for byte. The two paths share no code -- one fetches
@@ -229,7 +230,8 @@ agreement is a real check on the strand convention and the centre offset. It is 
 every such row and the script aborts on a single mismatch; all 56 000 pass.
 
 The TarBase-derived sets (`viral_*`, `host_twin`) deliberately get **no** spliced twin:
-their coordinates are in the wrong space to begin with (§R2), so splicing them would lift a
+their coordinates are in the wrong space to begin with (results, Methods, coordinate
+provenance), so splicing them would lift a
 broken coordinate into a cleaner space and report the result as an improvement.
 
 ### 3h. 550-nt context for the `ctxFar` arm → `ctx550/<set>.tsv.gz`
