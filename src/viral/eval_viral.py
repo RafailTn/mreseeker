@@ -70,6 +70,12 @@ OUT = ROOT / "results" / "viral_evaluation.csv"
 # two-read criterion, and `hosthyb` is the human-miRNA control from the same libraries.
 SETS = ["viral_twin", "viral_siteswap", "viral_provenance", "host_twin", "microt_twin",
         "kshv_hyb_twin", "kshv_hyb_min2_twin", "hosthyb_twin",
+        # EBV CLASH, reprocessed from GSE147228's raw reads (src/viral/hyb_sites.py
+        # --study ungerleider2021-*). A second virus in two more cell lines, built by
+        # exactly the chain above, with its own host control from the same libraries:
+        # `ebv_*host` is to `ebv_*` what `hosthyb` is to `kshv_hyb`.
+        "ebv_snu719_twin", "ebv_snu719_min2_twin", "ebv_snu719host_twin",
+        "ebv_akata_twin", "ebv_akata_min2_twin", "ebv_akatahost_twin",
         # Spliced-window counterfactuals (src/viral/spliced_windows.py): the same sites
         # with the 50 nt taken from the mature transcript instead of the genome. Parallel
         # to the four coordinate-sound sets, never replacing them -- the genomic cut is
@@ -86,6 +92,9 @@ SETS = ["viral_twin", "viral_siteswap", "viral_provenance", "host_twin", "microt
 # a window-level AUROC of a gene-level task means nothing, so `score` must skip it.
 PREDICT_ONLY = ["genelevel"]
 CHUNK = 50_000
+# Worker processes for the miRBench predictors; 0/1 = the serial path, unchanged.
+# Set by `--workers` (see mirbench_parallel.py for why, and what it may not change).
+WORKERS = 0
 # Rows of manakov_test used to calibrate operating points. The full 324k table costs
 # TargetScanCnn ~1.5 h and buys nothing: the thresholds only need a stable FPR estimate,
 # and 50k rows pin a 10% FPR to well under a percentage point. Seeded, so it is fixed.
@@ -144,6 +153,11 @@ def predict(name: str, df: pd.DataFrame) -> np.ndarray:
                             "--mre-col", "gene", "--mirna-col", "noncodingRNA",
                             "--no-dedup", "--batch-size", "1024"], check=True)
             return pd.read_csv(o, sep="\t").interaction_probability.to_numpy(float)
+    if WORKERS > 1:
+        # Shard the miRBench predictors over processes. Imported here, and the parent
+        # deliberately does not touch TensorFlow on this path: the workers are forked.
+        import mirbench_parallel                                    # noqa: PLC0415
+        return mirbench_parallel.predict(name, df, WORKERS)
     from miRBench.encoder import get_encoder
     from miRBench.predictor import get_predictor
     enc, pr = get_encoder(name), get_predictor(name)
@@ -461,6 +475,10 @@ if __name__ == "__main__":
     if cmd == "predict":
         argv = sys.argv[2:]
         only = None
+        if "--workers" in argv:
+            i = argv.index("--workers")
+            WORKERS = int(argv[i + 1])
+            argv = argv[:i] + argv[i + 2:]
         if "--sets" in argv:
             i = argv.index("--sets")
             only = set(argv[i + 1:])

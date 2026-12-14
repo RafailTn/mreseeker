@@ -86,6 +86,10 @@ OUTD = D / "froc"
 WIN = 50                      # window length, as build_windows.py cuts positives
 STEP = 10                     # window centres every STEP bases
 CHUNK = 400_000               # rows per predictor call
+# Worker processes for the miRBench competitors (mirbench_parallel.py). 0/1 keeps the
+# serial path; the local predictors ignore it. Scoring must be identical either way,
+# which is why `--workers` is checked against the cached serial scores before a run.
+WORKERS = 0
 # Operating points, as a multiple of the number of positives in the arm. Expressing the
 # budget this way rather than per-Mb is what makes it interpretable: positive density
 # here is ~860 per Mb (20 miRNAs searched over the same sequence), so a per-Mb budget in
@@ -107,8 +111,29 @@ MAX_CALL_RATE = 0.10
 LADDERS = {"utr3": (500, 1000, 1500, 2000, 2500),
            "all": (2000, 4000, 6000, 8000, 10000)}
 N_PERM = 200                  # random gene orderings for the ladder
-MIN2_POS = D / "kshv_hyb_min2_positives.tsv"
-MIN2_META = D / "kshv_hyb_min2_meta.tsv"
+# Subset table (`subsets`): gene subsets holding this many sites each, every one scored
+# on its own at a false-call budget of SUBSET_BUDGET x its own site count.
+SUBSET_BUDGET = 1.0
+N_GRID_SUB = 800              # finer threshold grid: subset budgets are small
+# Which site set the scan is laid out over. `--dataset` names the positives/meta pair
+# (`<dataset>_positives.tsv`, `<dataset>_meta.tsv`), and the scan's own files and result
+# CSVs are tagged with it. The KSHV set keeps the untagged names the committed results
+# were written under, so adding a dataset cannot move an existing output.
+DATASET = "kshv_hyb_min2"
+DEFAULT_DATASET = "kshv_hyb_min2"
+
+
+def min2_pos() -> Path:
+    return D / f"{DATASET}_positives.tsv"
+
+
+def min2_meta() -> Path:
+    return D / f"{DATASET}_meta.tsv"
+
+
+def tag(arm: str) -> str:
+    """Directory and result-file name for one (dataset, arm)."""
+    return arm if DATASET == DEFAULT_DATASET else f"{DATASET}_{arm}"
 
 
 # --------------------------------------------------------------- scan geometry
@@ -200,14 +225,15 @@ def predict_chunk(name: str, df: pd.DataFrame, rng) -> np.ndarray:
             out[sel] = seed6_scores(seqs[sel].tolist(), mir)
         return out
     import eval_viral
+    eval_viral.WORKERS = WORKERS      # parallel only for the miRBench competitors
     return eval_viral.predict(name, df).astype(np.float32)
 
 
 # ----------------------------------------------------------------------- build
 def mirna_table() -> pd.DataFrame:
-    """The KSHV miRNAs with their mature sequences, read off the positives table."""
-    p = pd.read_csv(MIN2_POS, sep="\t")
-    m = pd.read_csv(MIN2_META, sep="\t")
+    """The dataset's viral miRNAs with their mature sequences, from the positives table."""
+    p = pd.read_csv(min2_pos(), sep="\t")
+    m = pd.read_csv(min2_meta(), sep="\t")
     if len(p) != len(m):
         sys.exit("positives and meta are not row-aligned -- rebuild them")
     t = pd.DataFrame({"mirna_name": m.mirna_name, "seq": p.noncodingRNA}).drop_duplicates()
@@ -227,9 +253,9 @@ def space_key(arm: str) -> str:
     scan against a rebuilt space without a word; the space does reproduce byte-for-byte
     today, which is luck, not a guarantee.
     """
-    z = np.load(OUTD / arm / "space.npz", allow_pickle=False)
+    z = np.load(OUTD / tag(arm) / "space.npz", allow_pickle=False)
     mt = mirna_table()
-    parts = [arm, WIN, int(z["step"]), int(z["bp"])]
+    parts = [tag(arm), WIN, int(z["step"]), int(z["bp"])]
     for k in ("genes", "chrom", "strand", "mirnas"):
         parts.append(b"\0".join(str(v).encode() for v in z[k]))
     parts.append(z["ivs"].astype(np.int64).tobytes())
@@ -241,7 +267,7 @@ def space_key(arm: str) -> str:
 def require_space(arm: str) -> str:
     """The arm's fingerprint, refusing to proceed if ``build`` has not been re-run since
     this check was added -- the space's own sidecar is written by ``build``."""
-    sp = OUTD / arm / "space.npz"
+    sp = OUTD / tag(arm) / "space.npz"
     if not sp.exists():
         sys.exit(f"no scan space for arm {arm}: run `froc_scan.py build --arm {arm}`")
     key = space_key(arm)
@@ -256,13 +282,13 @@ def require_space(arm: str) -> str:
 
 def cmd_build(arm: str, step: int) -> None:
     T = Transcripts()
-    meta = pd.read_csv(MIN2_META, sep="\t")
+    meta = pd.read_csv(min2_meta(), sep="\t")
     space, pos = scan_space(arm, meta, T)
     mt = mirna_table()
     mirnas = [m for m in mt.mirna_name if m in set(pos.mirna_name)]
     genes, gi, ivi, mi, lo, n, off = groups_of(space, len(mirnas), step)
     bp = sum(e - s for _, _, ivs in space.values() for s, e in ivs)
-    out = OUTD / arm
+    out = OUTD / tag(arm)
     out.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         out / "space.npz",
@@ -282,7 +308,7 @@ def cmd_build(arm: str, step: int) -> None:
 
 
 def load_space(arm: str):
-    z = np.load(OUTD / arm / "space.npz", allow_pickle=False)
+    z = np.load(OUTD / tag(arm) / "space.npz", allow_pickle=False)
     genes = [str(g) for g in z["genes"]]
     chrom = {g: str(c) for g, c in zip(genes, z["chrom"])}
     strand = {g: str(s) for g, s in zip(genes, z["strand"])}
@@ -303,7 +329,7 @@ def tx_candidates(arm: str, T) -> dict[str, list]:
     of them, or too near every end to supply 275 nt either side -- is reported unplaced
     rather than guessed at.
     """
-    meta = pd.read_csv(MIN2_META, sep="\t")
+    meta = pd.read_csv(min2_meta(), sep="\t")
     sub_ = meta if arm == "all" else meta[meta.gene_location == "3UTR"]
     out: dict[str, list] = {}
     for tid, g in sub_[["transcript_id", "gene_id"]].drop_duplicates().itertuples(index=False):
@@ -387,7 +413,7 @@ def iter_chunks(arm: str, chunk: int = CHUNK, win: int = WIN,
 
 
 def cmd_predict(arm: str, names: list[str]) -> None:
-    out = OUTD / arm
+    out = OUTD / tag(arm)
     key = require_space(arm)
     todo = []
     for n in names:
@@ -439,7 +465,7 @@ def index_arm(arm: str):
     gidx = {g: a for a, g in enumerate(genes)}
     # Row block lookup: (gene index, interval index, miRNA index) -> block number.
     blk = {(int(a), int(b), int(c)): k for k, (a, b, c) in enumerate(zip(gi, ivi, mi))}
-    pos = pd.read_csv(OUTD / arm / "positives.tsv", sep="\t")
+    pos = pd.read_csv(OUTD / tag(arm) / "positives.tsv", sep="\t")
     midx = {m: i for i, m in enumerate(mirnas)}
     ivs_of = {g: space[g][2] for g in genes}
     # build_windows.py reads the site table one-based inclusive and cuts [mid-25, mid+25)
@@ -539,7 +565,7 @@ def sweep(s, blk_start, is_pos, pos_rows, n_grid=N_GRID):
 
 
 def cmd_score(arm: str, names: list[str] | None) -> None:
-    out = OUTD / arm
+    out = OUTD / tag(arm)
     key = require_space(arm)
     ix = index_arm(arm)
     vf = out / "valid.npy"
@@ -609,10 +635,10 @@ def cmd_score(arm: str, names: list[str] | None) -> None:
                   f"called={cr:>7.4f}  found={hit:>6,}/{P:,}  "
                   f"recall={rec:.4f}  prec={hit/(hit+fc) if hit+fc else 0:.4f}",
                   flush=True)
-    pd.DataFrame(curves).to_csv(ROOT / "results" / f"viral_froc_curve_{arm}.csv",
+    pd.DataFrame(curves).to_csv(ROOT / "results" / f"viral_froc_curve_{tag(arm)}.csv",
                                 index=False)
-    pd.DataFrame(recs).to_csv(ROOT / "results" / f"viral_froc_{arm}.csv", index=False)
-    print(f"\n-> results/viral_froc_{arm}.csv  +  viral_froc_curve_{arm}.csv")
+    pd.DataFrame(recs).to_csv(ROOT / "results" / f"viral_froc_{tag(arm)}.csv", index=False)
+    print(f"\n-> results/viral_froc_{tag(arm)}.csv  +  viral_froc_curve_{tag(arm)}.csv")
 
 
 # ---------------------------------------------------------------------- ladder
@@ -624,7 +650,7 @@ def cmd_ladder(arm: str, names: list[str] | None) -> None:
     is permuted cheaply --- so each rung gets a mean and a spread instead of resting on
     one arbitrary draw.
     """
-    out = OUTD / arm
+    out = OUTD / tag(arm)
     key = require_space(arm)
     ix = index_arm(arm)
     genes = ix["genes"]
@@ -635,7 +661,13 @@ def cmd_ladder(arm: str, names: list[str] | None) -> None:
     # predictor because found_TargetScanCnn_0.1.npy does not exist.
     have = names or sorted({p.stem[len("found_"):].rsplit("_", 1)[0]
                             for p in out.glob("found_*.npy")})
-    rungs = LADDERS[arm]
+    # A dataset smaller than the first rung (EBV Akata has 124 positives) has no ladder to
+    # climb. Saying so beats writing an empty CSV that reads as a failed run.
+    rungs = [r for r in LADDERS[arm] if r <= len(pg)]
+    if not rungs:
+        print(f"arm {tag(arm)}: {len(pg):,} positives is below the smallest rung "
+              f"({min(LADDERS[arm]):,}) -- no ladder for this dataset")
+        return
     recs = []
     rng = np.random.default_rng(0)
     perms = [rng.permutation(len(genes)) for _ in range(N_PERM)]
@@ -669,7 +701,7 @@ def cmd_ladder(arm: str, names: list[str] | None) -> None:
                                  found_hi=np.percentile(v, 97.5),
                                  recall=v.mean() / r))
     df = pd.DataFrame(recs)
-    df.to_csv(ROOT / "results" / f"viral_froc_ladder_{arm}.csv", index=False)
+    df.to_csv(ROOT / "results" / f"viral_froc_ladder_{tag(arm)}.csv", index=False)
     for b in FP_RATIOS:
         d = df[df.fp_ratio == b]
         if d.empty:
@@ -677,8 +709,192 @@ def cmd_ladder(arm: str, names: list[str] | None) -> None:
         print(f"\n=== {arm}, false calls = {b:g}x positives ===")
         print(d.pivot_table(index="predictor", columns="rung",
                             values="found_mean").round(1).to_string())
-    print(f"\n-> results/viral_froc_ladder_{arm}.csv")
+    print(f"\n-> results/viral_froc_ladder_{tag(arm)}.csv")
 
+
+
+# --------------------------------------------------------------------- subsets
+def per_gene_curve(s, thrs, blk_start, is_pos, pos_rows, row_gene, n_genes):
+    """Per threshold: false-call runs and passing rows per gene, and found flag per positive.
+
+    A run never crosses a block and a block belongs to one gene, so false calls are
+    additive over genes and any gene subset's curve is a sum of these columns.
+    """
+    fc = np.zeros((len(thrs), n_genes), dtype=np.int64)
+    npass = np.zeros((len(thrs), n_genes), dtype=np.int64)
+    found = np.zeros((len(thrs), len(pos_rows)), dtype=bool)
+    touch_all = is_pos.astype(np.int8)
+    for i, thr in enumerate(thrs):
+        p = s >= thr
+        if not p.any():
+            continue
+        prev = np.empty_like(p)
+        prev[0] = False
+        prev[1:] = p[:-1]
+        starts = np.where(p & (~prev | blk_start))[0]
+        hit_run = np.maximum.reduceat(touch_all * p, starts) > 0
+        fc[i] = np.bincount(row_gene[starts[~hit_run]], minlength=n_genes)
+        npass[i] = np.bincount(row_gene[p], minlength=n_genes)
+        found[i] = [bool(p[r].any()) for r in pos_rows]
+    return fc, npass, found
+
+
+def cmd_subsets(arm: str, names: list[str] | None) -> None:
+    """Recall and precision on gene subsets holding 500, 1000, ... sites.
+
+    Genes are taken in a random order until the subset holds at least N positives (whole
+    genes, so a subset's false calls are all its own); the subset is then scored exactly as
+    the full scan is: each model's threshold is re-picked *inside the subset* as the best
+    recall with false calls <= SUBSET_BUDGET x the subset's own positives and at most
+    MAX_CALL_RATE of the subset's windows called (the ceiling rules out the blanket-run
+    points; see `cmd_score`). Repeated over N_PERM orderings; mean and spread reported.
+    """
+    out = OUTD / tag(arm)
+    key = require_space(arm)
+    ix = index_arm(arm)
+    vf = out / "valid.npy"
+    if cachekey.state(vf, key) != "fresh":
+        sys.exit(f"arm {arm}: valid.npy is not fresh for this space -- re-run `predict`")
+    valid = np.load(vf)
+    pos_rows, pg = ix["pos_rows"], ix["pos_gene"]
+    P, G = len(pos_rows), len(ix["genes"])
+    is_pos = np.zeros(ix["n_rows"], dtype=bool)
+    for r in pos_rows:
+        is_pos[r] = True
+    blk_start = np.zeros(ix["n_rows"], dtype=bool)
+    blk_start[ix["off"][:-1]] = True
+    row_gene = np.repeat(np.asarray(ix["gi"], dtype=np.int64), np.diff(ix["off"]))
+    valid_g = np.bincount(row_gene[valid], minlength=G)
+    pos_per_gene = np.bincount(pg, minlength=G)
+    rungs = [r for r in LADDERS[arm] if r <= P]
+    # As in `ladder`: a dataset below the smallest rung has no subsets to cut, and an
+    # empty frame here used to raise on `df.rung` rather than say so.
+    if not rungs:
+        print(f"arm {tag(arm)}: {P:,} positives is below the smallest subset size "
+              f"({min(LADDERS[arm]):,}) -- no subset table for this dataset")
+        return
+    rng = np.random.default_rng(0)
+    subsets = {r: [] for r in rungs}          # gene masks, shared by every model
+    for _ in range(N_PERM):
+        order = rng.permutation(G)
+        cum = np.cumsum(pos_per_gene[order])
+        for r in rungs:
+            k = int(np.searchsorted(cum, r)) + 1
+            m = np.zeros(G, dtype=bool)
+            m[order[:k]] = True
+            subsets[r].append(m)
+    have = names or sorted(p.name[len("scores_"):-len(".npy")]
+                           for p in out.glob("scores_*.npy"))
+    recs = []
+    for n in have:
+        sf = out / f"scores_{n}.npy"
+        st = cachekey.state(sf, key)
+        if st != "fresh":
+            print(f"  SKIP {n}: cache {st} for this scan space")
+            continue
+        s = np.load(sf)
+        s = np.where(valid & np.isfinite(s), s, -np.inf)
+        fin = s[np.isfinite(s)]
+        lv = np.concatenate([np.linspace(0.0, 1.0, N_GRID_SUB // 3),
+                             1.0 - np.logspace(-7.0, -0.3, N_GRID_SUB)])
+        thrs = np.unique(np.quantile(fin, np.clip(lv, 0.0, 1.0)))
+        thrs = thrs[thrs > fin.min()][::-1]
+        fc, npass, found = per_gene_curve(s, thrs, blk_start, is_pos, pos_rows,
+                                          row_gene, G)
+        for r in rungs:
+            rows = []
+            for m in subsets[r]:
+                pm = m[pg]
+                Pm = int(pm.sum())
+                fcm = fc[:, m].sum(1)
+                hit = found[:, pm].sum(1)
+                cr = npass[:, m].sum(1) / max(int(valid_g[m].sum()), 1)
+                ok = np.where((fcm <= SUBSET_BUDGET * Pm) & (cr <= MAX_CALL_RATE))[0]
+                i = ok[np.argmax(hit[ok])] if len(ok) else int(np.argmin(fcm))
+                h, f = int(hit[i]), int(fcm[i])
+                rows.append((Pm, h / Pm, h / (h + f) if h + f else 0.0, f, h))
+            v = np.array(rows, dtype=float)
+            recs.append(dict(arm=arm, predictor=n, rung=r, budget=SUBSET_BUDGET,
+                             positives_mean=v[:, 0].mean(),
+                             recall=v[:, 1].mean(), recall_sd=v[:, 1].std(),
+                             recall_lo=np.percentile(v[:, 1], 2.5),
+                             recall_hi=np.percentile(v[:, 1], 97.5),
+                             precision=v[:, 2].mean(), precision_sd=v[:, 2].std(),
+                             precision_lo=np.percentile(v[:, 2], 2.5),
+                             precision_hi=np.percentile(v[:, 2], 97.5),
+                             found_mean=v[:, 4].mean(), found_sd=v[:, 4].std(),
+                             false_calls_mean=v[:, 3].mean(),
+                             false_calls_sd=v[:, 3].std()))
+            print(f"  {n:14} sites~{r:>5}  recall={v[:,1].mean():.4f}+-{v[:,1].std():.4f}"
+                  f"  prec={v[:,2].mean():.4f}+-{v[:,2].std():.4f}", flush=True)
+    df = pd.DataFrame(recs)
+    df.to_csv(ROOT / "results" / f"viral_froc_subsets_{tag(arm)}.csv", index=False)
+    md = ROOT / "results" / "viral" / f"froc_subsets_{tag(arm)}.md"
+    md.write_text(subsets_markdown(df, arm, P))
+    print(f"\n-> results/viral_froc_subsets_{tag(arm)}.csv  +  {md.relative_to(ROOT)}")
+
+
+def subsets_markdown(df: pd.DataFrame, arm: str, total: int) -> str:
+    """The two subset tables (rates, then absolute counts) as a markdown page."""
+    rungs = sorted(df.rung.unique())
+    first = ["MRESeeker", "TargetScanCnn_McGeary2019", "Seed6mer", "Random"]
+    preds = [n for n in first if n in set(df.predictor)] + \
+        sorted(set(df.predictor) - set(first))
+    short = {"TargetScanCnn_McGeary2019": "TargetScanCnn"}
+    hdr = " | ".join(f"~{r:,} sites" for r in rungs)
+
+    def pct(m, s):
+        return f"{100 * m:.2f}±{100 * s:.2f}%"
+
+    def table(cell, corner):
+        out = [f"| {corner} | {hdr} |", "| --- |" + " ---: |" * len(rungs)]
+        for n in preds:
+            d = df[df.predictor == n].set_index("rung")
+            out.append(f"| {short.get(n, n)} | " + " | ".join(cell(d.loc[r]) for r in rungs) + " |")
+        return "\n".join(out)
+
+    b = df.budget.iloc[0]
+    rate = table(lambda r: f"{pct(r.recall, r.recall_sd)} / "
+                           f"{pct(r.precision, r.precision_sd)}",
+                 f"recall / precision, ≤{b:g}×sites")
+    count = table(lambda r: f"{r.found_mean:,.1f}±{r.found_sd:,.1f} / "
+                            f"{r.false_calls_mean:,.1f}±{r.false_calls_sd:,.1f}",
+                  f"true / false positives, ≤{b:g}×sites")
+    sites = " · ".join(f"~{r:,}: {df[df.rung == r].positives_mean.iloc[0]:,.1f}"
+                       for r in rungs)
+    return f"""# Free-response scan on gene subsets ({arm} arm)
+
+Generated by `src/viral/froc_scan.py subsets --arm {arm} --dataset {DATASET}`; numbers
+from `results/viral_froc_subsets_{tag(arm)}.csv`. Do not edit by hand.
+
+Genes are taken in random order until the subset holds at least N sites (whole genes, so
+slightly more than N). Each subset is scored on its own: every model's threshold is
+re-picked inside the subset as its best recall with false calls ≤{b:g}× the subset's own
+sites and at most {MAX_CALL_RATE:.0%} of the subset's windows called. Mean ± SD over
+{N_PERM} random gene orderings. Mean sites actually held per subset: {sites}.
+
+The subsets are drawn from the same {total:,} positives, so they overlap, increasingly
+so as N grows: the ~{max(rungs):,} column is ~{max(rungs) / total:.0%} of all positives and is
+essentially the full scan, and the narrowing SDs reflect that overlap as much as the
+larger sample. Only the smaller columns say much about sample-to-sample variability.
+
+## Recall and precision
+
+{rate}
+
+## Absolute counts
+
+True positives are sites found (a site counts once, however many of its overlapping
+windows pass); false positives are detections (merged runs of passing windows) that touch
+no site. Total positive predictions = true + false. The false-positive count is capped by
+construction at ≤{b:g}× the subset's sites, so it sits near that ceiling for every model
+that can spend the whole budget. Seed6mer cannot: its integer thresholds jump past the
+budget. When several thresholds give the same recall the cheapest one (fewest false
+calls) is taken, which is why Random -- usually finding 0-2 sites at any admissible
+threshold -- has a low and very variable false-positive count at the small sizes.
+
+{count}
+"""
 
 # ----------------------------------------------------------------------- adopt
 def cmd_adopt(arm: str, dry: bool = False) -> None:
@@ -692,7 +908,7 @@ def cmd_adopt(arm: str, dry: bool = False) -> None:
     Lengths are checked, since they are the one thing that can be: a score vector must
     have one entry per planned row, and a ``found_*`` vector one per mapped positive.
     """
-    out = OUTD / arm
+    out = OUTD / tag(arm)
     key = require_space(arm)
     ix = index_arm(arm)
     want = {"scores": ix["n_rows"], "valid": ix["n_rows"],
@@ -729,13 +945,28 @@ def cmd_adopt(arm: str, dry: bool = False) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=["build", "predict", "score", "ladder", "adopt"])
+    ap.add_argument("cmd", choices=["build", "predict", "score", "ladder", "subsets", "adopt"])
     ap.add_argument("names", nargs="*")
     ap.add_argument("--arm", default="utr3", choices=["utr3", "all"])
     ap.add_argument("--step", type=int, default=STEP)
+    ap.add_argument("--workers", type=int, default=0,
+                    help="Worker processes for the miRBench competitors. 0 = serial. "
+                         "~56 is the plateau on this machine: 102 -> ~2000 rows/s for "
+                         "TargetScanCnn, which is 4.4 days -> 7.5 h on the SNU719 arm.")
+    ap.add_argument("--dataset", default=DEFAULT_DATASET,
+                    help="Site set the scan is laid out over: reads "
+                         "data/viral/<dataset>_{positives,meta}.tsv. The default is the "
+                         "KSHV qCLASH set the committed results use; the EBV CLASH sets "
+                         "are ebv_snu719_min2 and ebv_akata_min2.")
     ap.add_argument("--dry-run", action="store_true",
                     help="adopt: report what would be keyed, change nothing")
     a = ap.parse_args()
+    global DATASET, WORKERS                                         # noqa: PLW0603
+    DATASET = a.dataset
+    WORKERS = a.workers
+    for f in (min2_pos(), min2_meta()):
+        if not f.exists():
+            sys.exit(f"no such site set: {f}")
     if a.cmd == "build":
         cmd_build(a.arm, a.step)
     elif a.cmd == "predict":
@@ -744,6 +975,8 @@ def main() -> None:
         cmd_score(a.arm, a.names or None)
     elif a.cmd == "adopt":
         cmd_adopt(a.arm, a.dry_run)
+    elif a.cmd == "subsets":
+        cmd_subsets(a.arm, a.names or None)
     else:
         cmd_ladder(a.arm, a.names or None)
 

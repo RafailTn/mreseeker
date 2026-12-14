@@ -59,9 +59,16 @@ errors/
 !results/viral_froc_utr3.csv
 !results/viral_froc_curve_utr3.csv
 !results/viral_froc_ladder_utr3.csv
+# Frozen-backbone probe and KSHV->EBV transfer arm (src/viral/finetune.py).
+!results/viral_probe.csv
 # The viral benchmark's findings write-up (results/* is ignored, so unignore the dir first).
 !results/viral/
 !results/viral/README.md
+# Greek-language manuscript draft of the viral arm: the .docx is the deliverable, the
+# markdown it was built from stays on disk untracked.
+!results/viral/paper_el.docx
+!results/viral/froc_subsets_*.md
+results/viral/paper_el.md
 # The panels' input tables (built outside this branch) and their prediction files.
 data/mirbench_orig
 

@@ -7,6 +7,12 @@ microt_twin	5494	2747	23	2643
 kshv_hyb_twin	53020	26510	22	25716
 kshv_hyb_min2_twin	21754	10877	21	10574
 hosthyb_twin	59540	29770	305	28597
+ebv_snu719_twin	175040	87520	40	79745
+ebv_snu719_min2_twin	75142	37571	40	34807
+ebv_snu719host_twin	57320	28660	382	25017
+ebv_akata_twin	3458	1729	37	1653
+ebv_akata_min2_twin	478	239	32	201
+ebv_akatahost_twin	4194	2097	119	1705
 microt_spliced_twin	4798	2399	23	2310
 kshv_hyb_spliced_twin	48460	24230	22	23492
 kshv_hyb_min2_spliced_twin	19724	9862	21	9584

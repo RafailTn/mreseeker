@@ -56,6 +56,14 @@ Usage
         --mirna-prefixes kshv- --out data/viral/kshv_hyb_sites.tsv \\
         --host-out data/viral/hosthyb_sites.tsv
 
+Another dataset needs its own provenance and no knockout check. The EBV CLASH libraries
+of Ungerleider 2021 (GSE147228), one cell line at a time::
+
+    python3 src/viral/hyb_sites.py --hyb 'data/viral/sra_ebv_clash/SRR113513{68,69,70}.hyb' \\
+        --mirna-prefixes ebv- --study ungerleider2021-snu719 --ko-groups '' \\
+        --out data/viral/ebv_clash/snu719_sites.tsv \\
+        --host-out data/viral/ebv_clash/snu719_host.tsv
+
 then, unchanged downstream::
 
     python3 src/viral/build_windows.py --sites data/viral/kshv_hyb_sites.tsv \\
@@ -98,9 +106,24 @@ TARGET_RE = re.compile(r"^(ENSG[0-9]+)_(ENST[0-9]+)_(.+)_([A-Za-z0-9-]+)$")
 # the benchmark's region strata are defined on it.
 MRNA_BIOTYPES = {"mRNA", "pr-tr"}
 
-STUDY = {"pubmed_id": "29386283", "year": "2018", "first_author": "Gay",
-         "method": "qCLASH", "method_type": "chimeric", "cell_line": "TIVE-EX-LTC",
-         "tissue": "endothelial", "species": "Homo sapiens"}
+# Provenance written onto every site. One entry per (publication, cell line), chosen with
+# `--study`: the fields land in the benchmark's own metadata columns, so a wrong entry
+# mislabels the stratum rather than merely annotating it. `gay2018` is the default so the
+# KSHV outputs stay byte-identical to what the committed results were built from.
+STUDIES = {
+    "gay2018": {"pubmed_id": "29386283", "year": "2018", "first_author": "Gay",
+                "method": "qCLASH", "method_type": "chimeric",
+                "cell_line": "TIVE-EX-LTC", "tissue": "endothelial",
+                "species": "Homo sapiens"},
+    "ungerleider2021-snu719": {
+        "pubmed_id": "33956915", "year": "2021", "first_author": "Ungerleider",
+        "method": "CLASH", "method_type": "chimeric", "cell_line": "SNU719",
+        "tissue": "gastric", "species": "Homo sapiens"},
+    "ungerleider2021-akata": {
+        "pubmed_id": "33956915", "year": "2021", "first_author": "Ungerleider",
+        "method": "CLASH", "method_type": "chimeric", "cell_line": "Akata",
+        "tissue": "B cell", "species": "Homo sapiens"},
+}
 
 
 # ----------------------------------------------------------------- miRBase, by sequence
@@ -236,10 +259,24 @@ def hyb_rows(path: str):
                 yield count, f[1].upper(), halves
 
 
-def library_of(path: str) -> str:
-    """`UI` / `WT` / `D11` from the GEO file name, for the knockout control table."""
-    m = re.search(r"_(UI|WT|D11)_", Path(path).name)
-    return m.group(1) if m else "?"
+def library_of(path: str, groups: tuple[str, ...]) -> str:
+    """The library group a file belongs to, from its name.
+
+    For Gay's GEO files that is `UI` / `WT` / `D11`, which the knockout check needs. A
+    file whose name carries no group falls back to its own stem, so that `n_libraries`
+    still counts the libraries a site was seen in (datasets without library groups --
+    EBV CLASH runs, say -- are one file per library).
+    """
+    if groups:
+        m = re.search(r"_(" + "|".join(map(re.escape, groups)) + r")_", Path(path).name)
+        if m:
+            return m.group(1)
+    stem = Path(path).name
+    while True:                                   # .hyb.txt.gz -> stem, one suffix a pass
+        stripped = re.sub(r"\.(hyb|txt|gz)$", "", stem)
+        if stripped == stem:
+            return stem
+        stem = stripped
 
 
 def main() -> int:
@@ -263,10 +300,23 @@ def main() -> int:
                          "criterion is 2; 1 keeps everything.")
     ap.add_argument("--mrna-only", type=int, default=1,
                     help="1 = keep only mRNA-biotype targets, where 3UTR/CDS is defined.")
+    ap.add_argument("--study", default="gay2018", choices=sorted(STUDIES),
+                    help="Which publication and cell line these hybrids come from. The "
+                         "fields are written onto every site, so pick the one that "
+                         "matches the files in --hyb.")
+    ap.add_argument("--ko-groups", default="UI,WT,D11",
+                    help="Library groups to read out of the file names, for the knockout "
+                         "provenance check. Empty = this dataset has no such groups, so "
+                         "skip the check (EBV CLASH has no knockout equivalent).")
+    ap.add_argument("--ko-mirna", default="K12-11",
+                    help="The miRNA deleted in the last --ko-groups group. Its hybrids "
+                         "must be >10x more abundant in the second group than the last.")
     ap.add_argument("--gate-anchor", type=float, default=0.80,
                     help="Minimum fraction of target halves located in their transcript.")
     ap.add_argument("--limit", type=int, default=0, help="Stop after N lines (smoke test).")
     args = ap.parse_args()
+    study = STUDIES[args.study]
+    ko_groups = tuple(g for g in args.ko_groups.split(",") if g.strip())
 
     paths = [p for pat in args.hyb for p in sorted(glob.glob(pat))] or []
     if not paths:
@@ -290,11 +340,11 @@ def main() -> int:
     hostagg: dict[tuple, dict] = {}
     n_lines = n_viral = n_host = 0
     n_absent = n_noanchor = n_anchored = n_nonmrna = 0
-    ko = defaultdict(Counter)          # library -> miRNA -> reads, for the D11 check
+    ko = defaultdict(Counter)          # group -> miRNA -> reads, for the knockout check
     biotypes = Counter()
 
     for path in paths:
-        lib = library_of(path)
+        lib = library_of(path, ko_groups)
         before = n_anchored
         for count, read, halves in hyb_rows(path):
             n_lines += 1
@@ -324,7 +374,8 @@ def main() -> int:
             name, acc = hit
             if which == "viral":
                 n_viral += 1
-                ko[lib][name] += count
+                if lib in ko_groups:
+                    ko[lib][name] += count
             else:
                 n_host += 1
 
@@ -370,7 +421,7 @@ def main() -> int:
                     "micro_tscore": "", "is_chimeric": 1,
                     "n_reads": 0, "n_libraries": set(),
                     "spans_junction": int(junction), "biotype": biotype,
-                    **STUDY}
+                    **study}
             rec["n_reads"] += count
             rec["n_libraries"].add(lib)
         print(f"  {Path(path).name:34} lib={lib:>3} lines={n_lines:>9,} "
@@ -397,22 +448,26 @@ def main() -> int:
     if args.mrna_only:
         print(f"  dropped {n_nonmrna:,} non-mRNA targets (3UTR/CDS is undefined there)")
 
-    # The knockout table. KSHV miR-K12-11 is deleted in D11, so its hybrids must vanish
-    # there while surviving in WT. Nothing computational can substitute for this.
-    if ko:
-        print("\nΔmiR-K12-11 provenance check (collapsed reads per library group):")
-        print(f"  {'miRNA':<24}" + "".join(f"{k:>10}" for k in ("UI", "WT", "D11")))
+    # The knockout table. In Gay's libraries KSHV miR-K12-11 is deleted in D11, so its
+    # hybrids must vanish there while surviving in WT. Nothing computational can
+    # substitute for this. A dataset with no knockout arm (EBV CLASH) passes --ko-groups
+    # '' and the check is skipped rather than reported as a failure it cannot pass.
+    if len(ko_groups) >= 2 and ko:
+        wt, mut = ko_groups[-2], ko_groups[-1]
+        print(f"\nΔ{args.ko_mirna} provenance check (collapsed reads per library group):")
+        print(f"  {'miRNA':<24}" + "".join(f"{k:>10}" for k in ko_groups))
         for name in sorted({m for c in ko.values() for m in c},
                            key=lambda n: -sum(ko[l][n] for l in ko))[:6]:
-            print(f"  {name:<24}" + "".join(f"{ko[k][name]:>10,}"
-                                            for k in ("UI", "WT", "D11")))
-        k11 = sum(v for n, v in ko["WT"].items() if "K12-11" in n)
-        k11d = sum(v for n, v in ko["D11"].items() if "K12-11" in n)
+            print(f"  {name:<24}" + "".join(f"{ko[k][name]:>10,}" for k in ko_groups))
+        k11 = sum(v for n, v in ko[wt].items() if args.ko_mirna in n)
+        k11d = sum(v for n, v in ko[mut].items() if args.ko_mirna in n)
         verdict = "PASS" if k11 > 10 * max(k11d, 1) else "FAIL"
-        print(f"  miR-K12-11*: WT={k11:,} D11={k11d:,} -> {verdict}")
+        print(f"  {args.ko_mirna}: {wt}={k11:,} {mut}={k11d:,} -> {verdict}")
         if verdict == "FAIL":
             print("  FAIL means the miRNA assignment is wrong somewhere: the deleted "
                   "miRNA still has hybrids in the mutant. Stop and fix it.")
+    elif not ko_groups:
+        print("\nno knockout provenance check: --ko-groups is empty for this dataset")
 
     # ---------------------------------------------------------------------- writing
     tiers = [int(x) for x in str(args.min_reads).split(",") if x.strip()] or [1]

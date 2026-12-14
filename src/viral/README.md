@@ -17,6 +17,7 @@ existing files.
 | microT-CNN suppl. table | Europe PMC `PMC11685103` | `supplementaryFiles` zip | the 2 789 published sites |
 | KSHV qCLASH `.hyb` ×9 | GEO **GSE101978** | NCBI FTP, ~241 MB | hybrid arm + both controls |
 | Ungerleider suppl. | Europe PMC `PMC8130916` | `supplementaryFiles` zip (`ppat.1009217.s015.xlsx`) | gene-level arm |
+| EBV CLASH reads ×6 | SRA, under GEO **GSE147228** | **not fetched** by `fetch_data.sh`: 22 GB, and the arm it feeds needs ~7 h of pipeline (§3i) | the EBV window-level arm + its host control |
 | data deposit | Zenodo [10.5281/zenodo.25053508](https://doi.org/10.5281/zenodo.25053508) | download, 78 MB, sha256-verified before unpacking; `MRESEEKER_VIRAL_DEPOSIT` for a local copy | the re-centred miRBench splits and the TarBase crawl output, neither of which is publicly fetchable, plus the derived site sets and prediction caches — see `deposit_manifest.txt` |
 
 **Why Europe PMC.** Both workbooks are open access (CC BY), but PMC serves them behind a
@@ -95,6 +96,14 @@ transcript-relative.**
 **Knockout check.** `hyb_sites.py` prints per-library read counts and a PASS/FAIL verdict —
 miR-K12-11 must carry ≥10× more reads in WT than D11 while neighbours persist. Observed
 6 481 vs 10. It is a printed verdict, not an exit code.
+
+**Provenance and the knockout check are per dataset.** `--study` picks the publication and
+cell line written onto every site (`gay2018`, `ungerleider2021-snu719`,
+`ungerleider2021-akata`); the default keeps the KSHV outputs as committed. `--ko-groups`
+names the library groups read out of the file names, and `--ko-groups ''` skips the
+knockout check for a dataset that has no knockout arm — EBV CLASH has none, so reporting a
+FAIL there would be reporting a check it cannot pass. With no groups, each file is its own
+library, so `n_libraries` still counts the libraries a site was seen in.
 
 | output | rows |
 | --- | ---: |
@@ -234,6 +243,173 @@ their coordinates are in the wrong space to begin with (results, Methods, coordi
 provenance), so splicing them would lift a
 broken coordinate into a cleaner space and report the result as an improvement.
 
+### 3h. Frozen-backbone probes and KSHV→EBV transfer → `results/viral_probe.csv`
+
+Every other arm here scores the shipped checkpoint zero-shot. `finetune.py` asks the one
+question that needs viral supervision to answer: **is there headroom?** It freezes the 2D
+pairing CNN, discards only its classifier head, and fits a new readout of the 128-d
+sequence-branch embedding — a linear one (≈129 weights) and, as a capacity check, a 64-unit
+MLP matching the shipped head's width. `embed` caches the embedding and the shipped logit
+per set, keyed by `cachekey.py`; the logit is asserted to reproduce
+`pred_MRESeeker_<set>.npy` to < 1e-4 (observed 1.0e-7), so the probe is demonstrably reading
+the published model's own penultimate layer.
+
+Full fine-tuning is deliberately **not** done. 573 722 parameters over 21 754 rows is 26
+parameters per row, and on a twin set a fine-tuned model is partly scored on how well it
+reproduces the decoy sampler — the label is "which of these two viral miRNAs was observed on
+this window", and decoys are frequency-matched viral miRNAs never seen on that gene. 128
+frozen features and one fitted hyperplane have no capacity to memorise that library
+structure.
+
+Three design points carry the arm:
+
+* **Platt/isotonic recalibration is a provable no-op.** Twin AUC is a within-pair rank
+  comparison, so any monotone rescaling leaves it bit-identical; the run asserts this after
+  an affine logit rescale rather than claiming it. The weakest intervention that *can* move
+  a rank metric is a new readout direction, which is what is fitted.
+* **Folds are `GroupKFold` over pairs, grouped by gene.** Both twin halves must stay in one
+  fold — the metric compares them directly, so training on one member moves the very
+  comparison being scored. Gene grouping is strictly stronger, since windows of one gene
+  overlap. C is chosen by inner gene-disjoint 3-fold inside each training split only.
+* **The permutation control must flip *exactly* half the pairs.** Flipping each pair with
+  probability ½ leaves an O(n^−1/2) residual *along the true direction*, and twin AUC is
+  scale-free, so a residual of any magnitude still ranks correctly — that control scores
+  0.550 and reads as leakage. Exact balance cancels the true direction algebraically and
+  gives 0.502 (p = 0.74).
+
+| experiment | set | n pairs | zero-shot | frozen linear | frozen MLP |
+| --- | --- | ---: | ---: | ---: | ---: |
+| probe on KSHV, gene-disjoint OOF | `kshv_hyb_min2_twin` | 10 877 | **0.8148** | 0.8136 | 0.8139 |
+| KSHV → EBV | `viral_twin` (EBV) | 7 062 | 0.5275 | 0.5268 | 0.5276 |
+| KSHV → EBV, genes unseen in training | `viral_twin` (EBV) | 4 544 | 0.5335 | 0.5315 | 0.5337 |
+| KSHV → EBV | `microt_twin` (EBV) | 1 640 | 0.6256 | 0.6256 | 0.6262 |
+| KSHV → EBV, genes unseen in training | `microt_twin` (EBV) | 1 110 | 0.6396 | 0.6414 | 0.6396 |
+| **EBV → EBV**, gene-disjoint OOF | `viral_twin` (EBV) | 7 062 | 0.5275 | 0.5245 | 0.5285 |
+| **EBV → EBV**, gene-disjoint OOF | `microt_twin` (EBV) | 1 640 | 0.6256 | 0.6274 | 0.6238 |
+| labels permuted in-pair (control) | `kshv_hyb_min2_twin` | 10 877 | — | 0.5016 | 0.6129 ⚠ |
+
+Nothing moves anywhere, at either head capacity. Two readings are ruled out by construction:
+EBV decoys are drawn within EBV (asserted), so a KSHV-trained head gets no credit for merely
+recognising KSHV miRNA sequences; and window overlap between the KSHV training pairs and the
+EBV test pairs is 1 and 2 pairs respectively, so the null is not a saturation artefact.
+
+**The EBV→EBV row is what makes the transfer null readable.** A probe trained on EBV *itself*
+also fails to beat zero-shot, so those sets have no headroom for any readout of this
+representation — the KSHV→EBV null is a ceiling, not a failure to transfer. That is
+independent support for the curation reading of the 0.527 → 0.630 → 0.815 gradient
+(`results/viral/README.md` §R2): it rules out "the model has simply never seen a viral miRNA".
+
+**Why the MLP control is 0.613 and not 0.5.** Label-free statistics of the frozen embedding
+already beat chance on the twin task, because the representation encodes "this is a real
+site" partly in how much of it switches on, and a positive and its twin differ in exactly
+that:
+
+| label-free statistic (no label used) | `kshv_hyb_min2_twin` | `viral_twin` (EBV) | `microt_twin` (EBV) |
+| --- | ---: | ---: | ---: |
+| `‖h‖` | 0.6108 | 0.5197 | 0.5244 |
+| `mean(h)` | 0.7140 | 0.5210 | 0.5695 |
+| count of active units (`h > 0`) | **0.7446** | 0.5231 | 0.5933 |
+| *trained classifier head, for reference* | *0.8148* | *0.5275* | *0.6256* |
+
+The active-unit count alone recovers 78% of the trained head's margin over chance on KSHV.
+Balanced in-pair flipping cancels the true direction exactly for a *linear* readout, but a
+nonlinear head fitted to pure noise is free to latch onto activation magnitude, which is
+label-correlated by the route above. So the **MLP control certifies nothing** and the MLP
+arm is reported only as a capacity check on the point estimate; the linear arm is the one
+whose control is interpretable.
+
+### 3i. EBV CLASH reprocessed from raw reads → `data/viral/ebv_clash/*.tsv`
+
+**Why this exists.** The EBV supplement (Ungerleider 2021, PMID 33956915) publishes
+*(miRNA, gene)* pairs with no coordinates, which is why §3e can only support a gene-level
+arm. GEO's processed files are no better: GSE147228's six CLASH tables are two columns —
+a pair and one normalised value — with no coordinates, no MFE and no expression. The raw
+chimeric reads are in SRA, so the coordinates are recoverable only by calling the
+chimeras again. That turns EBV from a pair-level footnote into a second window-level
+virus, in two cell lines neither of which is in the KSHV arm.
+
+**Source.** SRA runs under GSE147228, six libraries, single-end 100–101 nt, 22 GB of
+`.sra`:
+
+| GEO sample | run | cell line | reads | `.sra` |
+| --- | --- | --- | ---: | ---: |
+| GSM4421231–233 | SRR11351365–367 | Akata (Burkitt's lymphoma, B cell) | 133.4 / 121.7 / 91.7 M | 5.10 / 4.37 / 3.28 GB |
+| GSM4421234–236 | SRR11351368–370 | SNU719 (gastric carcinoma) | 164.1 / 48.8 / 40.4 M | 6.16 / 1.69 / 1.40 GB |
+
+Cell lines are read from the GEO sample titles ("Akata CLASH 1–3", "SNU719 CLASH 1–3"),
+not inferred from yield.
+
+**Pipeline** (`src/viral/ebv_clash/`, one library at a time via `process_library.sh`):
+
+1. **Download and dump** — `fasterq-dump`. Intermediates are deleted as each stage
+   consumes them; only the `.hyb` survives, which is all `hyb_sites.py` needs.
+2. **Trim** the miRCat-33 3′ linker the paper names (`TGGAATTCTCGGGTGCCAAGG`), `-m 34`
+   (two halves of ≥17). Reads that never reached the adapter are kept: a 100-nt read can
+   hold both halves without read-through. 90.5% of reads carried the adapter.
+3. **Collapse** identical sequences, hyb style, writing the count as the id suffix
+   (`6008_59` = 59 reads), which is exactly where `hyb_sites.py --min-reads` reads support
+   back from. 40.4 M reads → 3.89 M unique, in the smallest library.
+4. **Align** with the paper's exact bowtie2 parameters (`--local -D 20 -R 3 -N 0 -L 16
+   -k 20 -i S,1,0.50 --score-min L,18,0 --ma 1 --np 0 --mp 2,2`) against one index of
+   spliced GENCODE v47 transcripts plus miRBase v22.1 hsa+ebv matures (`export_refs.py`;
+   387 913 transcripts, 564 Mb, 2 833 matures). The SAM is piped, never written: at
+   `-k 20` over millions of reads it would be hundreds of GB.
+5. **Call chimeras** (`call_chimeras.py`) — a read is a chimera when its best miRNA
+   alignment and its best transcript alignment cover two near-disjoint stretches of the
+   same read. Output is the 15-field `.hyb` line `hyb_sites.py` already parses.
+6. **Site schema** via the unchanged `hyb_sites.py`, with `--study ungerleider2021-{snu719,akata}`
+   and `--ko-groups ''`, so the EBV sites get the right provenance and are not judged
+   against a knockout arm EBV does not have.
+
+**This replaces hyb's `detect` step, not hyb.** hyb is not in bioconda and its `analyse`
+step needs licence-gated UNAFold; the only thing this arm wants from it is the chimera
+call. Since `hyb_sites.py` re-anchors every target half by searching the transcript for
+the read's own sequence (§3a step 2), the reference coordinate the caller emits is a
+tie-break hint and does not have to be exact.
+
+**Yield.** 1 272 699 chimeras over the six libraries (541 139 EBV, 731 560 host):
+
+| output | ≥1 read | ≥2 reads |
+| --- | ---: | ---: |
+| `snu719_sites.tsv` (EBV miRNAs) | 109 798 | 41 384 |
+| `snu719_host.tsv` (human miRNAs, same reads) | 148 204 | 55 835 |
+| `akata_sites.tsv` | 1 776 | 252 |
+| `akata_host.tsv` | 17 269 | 2 288 |
+
+Akata's three libraries gave 100 904 chimeras to SNU719's 1 171 795 — a ~12× depth
+difference that is in the libraries, not the pipeline, and it is the whole reason the
+Akata arm is small enough to need a caveat.
+
+**Gates.** The standard anchoring gate passes on both cell lines: 363 164/408 888 =
+**0.8882** (SNU719) and 24 713/27 035 = **0.9141** (Akata), against the 0.80 threshold and
+the KSHV arm's 0.949. As in §3a the stated spans are unusable — only 37.5% of Akata's
+halves sit at the stated v47 position — so each site is placed by its own sequence.
+
+**Correctness check the KSHV arm never had.** The authors published pooled pair tables
+from these same reads (`ppat.1009217.s015.xlsx`), so our calls can be checked against
+theirs. Recall of *their* pairs, by *their* hybrid-CPM rank:
+
+| their pairs, by their own support | SNU719 | Akata |
+| --- | ---: | ---: |
+| top 100 | **0.880** | **0.860** |
+| 100–500 | 0.858 | 0.830 |
+| 500–1 000 | 0.838 | 0.748 |
+| 1 000–5 000 | 0.789 | 0.584 |
+| tail | 0.643 | 0.758 |
+| all pairs / genes shared | 0.661 · 8 368 of 8 714 genes | 0.638 · 2 811 of 3 255 |
+
+The gradient is the point: recall is highest where their support is highest and decays
+into their single-read tail. Noise would be flat. Asymmetry in the other direction is
+expected and is not a failure — they report every hybrid, we keep only mRNA targets that
+re-anchor in v47, and the comparison is at gene level because their mRNA column is a
+symbol. `validate_pairs.py` reproduces the table.
+
+**Not reproducible from `fetch_data.sh`.** This arm needs 22 GB of SRA, an `sra-tools` +
+`cutadapt` + `bowtie2` environment, a 820 MB index (~1 h to build) and ~6 h of alignment
+and calling. The site sets are not in the Zenodo deposit for the same reason. Everything
+downstream of the `.tsv` files runs from the committed scripts unchanged.
+
+
 ## 4. Scripts
 
 | script | role | output |
@@ -244,6 +420,10 @@ broken coordinate into a cleaner space and report the result as an improvement.
 | `microt_sites.py` | microT-CNN's published sites | `microt_sites.tsv` |
 | `hyb_sites.py` | `.hyb` → site schema; read support; re-anchoring; knockout check | `kshv_hyb_sites*.tsv`, `hosthyb_sites.tsv` |
 | `gene_pairs.py` | attested (miRNA, gene) pairs | `gene_pairs.tsv` |
+| `ebv_clash/process_library.sh` | one SRA run → `.hyb` (§3i): dump, trim, collapse, align, call | `data/viral/sra_ebv_clash/*.hyb` |
+| `ebv_clash/export_refs.py` | the CLASH bowtie2 references: spliced v47 transcripts, hsa+ebv matures, ENST biotypes | `data/viral/clash_ref/` |
+| `ebv_clash/call_chimeras.py` | bowtie2 `--local` SAM → `.hyb`; stands in for hyb's `detect` | `*.hyb` |
+| `ebv_clash/validate_pairs.py` | do our calls reproduce the authors' published pair list? | printed |
 | `transcripts.py` | GENCODE v47 models (387 944 transcripts, cached): liftover, regions, 3'UTRs | `ref/transcripts_*.pkl` |
 | `genome.py`, `sites.py` | stdlib faidx; canonical seed-site rules (8mer/7mer-m8/7mer-A1/6mer) | — |
 | `gates.py` | containment + seed-enrichment gates | printed |
@@ -259,6 +439,7 @@ broken coordinate into a cleaner space and report the result as an improvement.
 | `coordinate_space.py` | are TarBase's coordinates genomic, or transcript offsets written as genomic? (`--test`) | printed |
 | `restratify_v47.py` | recompute `gene_location` from the v47 GTF (`--dry-run` to preview) | rewrites a `*_meta.tsv`, backup `.preV47` |
 | `froc_scan.py` | scan whole 3'UTRs/transcripts; free-response recall at a matched false-call budget | `results/viral_froc_*.csv` |
+| `finetune.py` | frozen-backbone probes (§3h): headroom on KSHV, KSHV→EBV transfer, label-free embedding summaries | `results/viral_probe.csv`, `data/viral/{emb,logit}_*.npy` |
 | `panel_viral.py` | figure | `results/figures/panel_viral.*` |
 | `check_expected.py` | regression test on every published number | `OK` / `FAIL` |
 
@@ -327,6 +508,36 @@ python3 src/viral/build_windows.py --sites data/viral/hosthyb_sites.tsv \
 python3 src/viral/make_negatives.py --prefix hosthyb --only twin \
       --positives data/viral/hosthyb_positives.tsv --meta data/viral/hosthyb_meta.tsv
 
+# EBV CLASH arm (§3i). Reprocessing from SRA is optional and expensive: ~22 GB of
+# reads, a 820 MB bowtie2 index (~1 h), ~6 h of alignment + chimera calling.
+python3 src/viral/ebv_clash/export_refs.py
+cat data/viral/clash_ref/{transcriptome,mirnas}.fa > data/viral/clash_ref/combined.fa
+bowtie2-build --threads 48 data/viral/clash_ref/combined.fa data/viral/clash_ref/clash_idx
+for srr in SRR11351365 SRR11351366 SRR11351367 SRR11351368 SRR11351369 SRR11351370; do
+  bash src/viral/ebv_clash/process_library.sh "$srr" 48
+done
+for cl in snu719:'SRR1135136[89],SRR11351370' akata:'SRR1135136[567]'; do
+  name=${cl%%:*}; glob=${cl#*:}
+  python3 src/viral/hyb_sites.py --hyb "data/viral/sra_ebv_clash/{$glob}.hyb" \
+        --study ungerleider2021-$name --ko-groups '' \
+        --mirna-prefixes ebv- --min-reads 1,2 \
+        --out data/viral/ebv_clash/${name}_sites.tsv \
+        --host-out data/viral/ebv_clash/${name}_host.tsv
+done
+# windows + twin negatives, both tiers and both host controls
+for set in snu719_sites:ebv_snu719:ebv- snu719_sites_min2:ebv_snu719_min2:ebv- \
+           akata_sites:ebv_akata:ebv-  akata_sites_min2:ebv_akata_min2:ebv- \
+           snu719_host:ebv_snu719host:hsa- akata_host:ebv_akatahost:hsa-; do
+  src=${set%%:*}; rest=${set#*:}; pre=${rest%%:*}; mir=${rest#*:}
+  python3 src/viral/build_windows.py --sites data/viral/ebv_clash/$src.tsv \
+        --mirna-prefixes $mir --out data/viral/${pre}_positives.tsv \
+        --meta data/viral/${pre}_meta.tsv
+  python3 src/viral/make_negatives.py --prefix $pre --only twin \
+        --positives data/viral/${pre}_positives.tsv --meta data/viral/${pre}_meta.tsv
+done
+python3 src/viral/ebv_clash/validate_pairs.py 'SNU719 EBV hybrids' \
+      data/viral/ebv_clash/snu719_sites.tsv       # provenance check, printed
+
 # gene-level arm
 python3 src/viral/gene_pairs.py
 python3 src/viral/eval_transcript.py build
@@ -349,6 +560,28 @@ $PX src/viral/froc_scan.py predict MRESeeker Seed6mer Random --arm utr3
       TargetScanCnn_McGeary2019 --arm utr3
 $PX src/viral/froc_scan.py score   --arm utr3
 $PX src/viral/froc_scan.py ladder  --arm utr3
+$PX src/viral/froc_scan.py subsets --arm utr3
+
+# the same arm on the two EBV cell lines (§3i). --workers shards the miRBench encoder and
+# TF inference across processes: TargetScanCnn runs at ~1 290 rows/s on 56 workers against
+# ~120 serial, which is 11 h rather than 5 days on SNU719's 54.2 M rows.
+for ds in ebv_akata_min2 ebv_snu719_min2; do
+  $PX src/viral/froc_scan.py build   --arm utr3 --dataset $ds
+  $PX src/viral/froc_scan.py predict MRESeeker Seed6mer Random --arm utr3 --dataset $ds
+  /mnt/raid1/rafail/envs/mirbench/bin/python src/viral/froc_scan.py predict \
+        TargetScanCnn_McGeary2019 --arm utr3 --dataset $ds --workers 56
+  for cmd in score ladder subsets; do
+    $PX src/viral/froc_scan.py $cmd --arm utr3 --dataset $ds
+  done
+done
+$PX src/viral/froc_scan.py subsets --arm utr3   # recall/precision on ~500..2500-site gene subsets
+
+# frozen-backbone probes (3h). Needs eval_viral.py predict MRESeeker to have run: the
+# embeddings are verified against the cached pred_MRESeeker_*.npy. ~6 min for both heads.
+# LD_LIBRARY_PATH must be unset -- an inherited CUDA path shadows the environment's
+# libstdc++ and scipy's compiled extensions then fail to load.
+env -u LD_LIBRARY_PATH $PX src/viral/finetune.py embed
+env -u LD_LIBRARY_PATH $PX src/viral/finetune.py probe
 
 python3 src/viral/panel_viral.py
 python3 src/viral/tarbase_vs_hyb.py              # coordinate-agreement diagnostic
@@ -390,6 +623,21 @@ naming or coordinate base.
 
 **`.hyb` coordinates are 1-based** (base 1 beats base 0 on concordance 0.398 vs 0.003) but no
 longer correct against v47 — hence re-anchoring (§3a).
+
+**The miRBench competitors are encoder-bound, not GPU-bound.** Measured on this box,
+TargetScanCnn spends 191 rows/s in miRBench's Python encoder (a `Bio.pairwise2` duplex
+alignment per row) and 219 rows/s in TF inference, 102 rows/s combined on 1.5 of 64 cores.
+A GPU can therefore buy at most ~2× — and `envs/mirbench` holds the plain CPU
+`tensorflow 2.13.1` wheel with no CUDA runtime, so using one would mean rebuilding the
+environment that produced every committed competitor number. Sharding both stages across
+processes buys ~10–20× instead: `eval_viral.py --workers N` / `froc_scan.py --workers N`
+(`mirbench_parallel.py`) forks a pool, builds the model once per worker and reassembles
+results **by chunk index, not completion order**, raising a `RuntimeError` rather than
+silently shifting rows if a shard comes back the wrong length. It touches only the
+miRBench branch and is inert at `N <= 1`. Verified before use: on 6 000 cached KSHV rows
+the parallel path reproduces the serial scores bit-identically (max abs diff 0.0, same NaN
+pattern). Production throughput is ~1 290 rows/s at 56 workers, below the ~2 050 an
+isolated benchmark gives, the difference being the per-chunk pool handoff.
 
 **Max-over-windows needs length-matched negatives** or the gene-level arm becomes a
 3'UTR-length detector. `Random`'s AUROC is the published check; if it is not ≈0.5 the arm is
