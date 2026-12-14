@@ -197,7 +197,7 @@ column is recomputable without re-running miRBench.
 All four predictors are scored over the full space. `predict` is the cost: MRESeeker runs
 at ~2 700 rows/s (~40 min) and TargetScanCnn at ~145 rows/s (~11.5 h, measured 142-147
 across runs), so the two are launched separately and `score` picks up whichever score
-arrays exist. Results and reading guidance: `results/viral/README.md` §R4.
+arrays exist. Results and reading guidance: `results/viral/README.md` §R1b.
 
 Only 2 567 of the 2 573 `utr3` positives land on a scanned window; the 6 that do not sit
 outside the merged 3'UTR union of the transcripts kept, and are excluded rather than
@@ -297,7 +297,7 @@ EBV test pairs is 1 and 2 pairs respectively, so the null is not a saturation ar
 also fails to beat zero-shot, so those sets have no headroom for any readout of this
 representation — the KSHV→EBV null is a ceiling, not a failure to transfer. That is
 independent support for the curation reading of the 0.527 → 0.630 → 0.815 gradient
-(`results/viral/README.md` §R2): it rules out "the model has simply never seen a viral miRNA".
+(`results/viral/README.md` §R4): it rules out "the model has simply never seen a viral miRNA".
 
 **Why the MLP control is 0.613 and not 0.5.** Label-free statistics of the frozen embedding
 already beat chance on the twin task, because the representation encodes "this is a real
@@ -551,7 +551,7 @@ pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/e
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/eval_transcript.py score
 python3 src/viral/microt_recall.py
 
-# free-response arm (R4). predict is the expensive step: MRESeeker ~40 min,
+# free-response arm (R1b). predict is the expensive step: MRESeeker ~40 min,
 # TargetScanCnn ~11.5 h at 145 rows/s over 5 977 100 rows.
 PX="pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3"
 $PX src/viral/froc_scan.py build   --arm utr3

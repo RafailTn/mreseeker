@@ -55,7 +55,7 @@ the benchmark circular. Provenance and processing: [`src/viral/README.md`](../..
 | TarBase v9 | curated MREs | EBV + KSHV | secondary site set (coordinate-level; see Methods, coordinate provenance) |
 | microT-CNN suppl. `Figure4` (PMC11685103) | the 2 789 sites of the only prior evaluation | EBV + KSHV | like-for-like comparison |
 | Ungerleider 2021 suppl. (PMID 33956915) | (miRNA, gene) pairs, no coordinates | EBV + KSHV | gene-level arm |
-| GSE147228 raw CLASH reads (Ungerleider 2021), reprocessed | CLASH chimeric reads | EBV, SNU719 + Akata | **second window-level site set** + host control (R6) |
+| GSE147228 raw CLASH reads (Ungerleider 2021), reprocessed | CLASH chimeric reads | EBV, SNU719 + Akata | **second window-level site set** + host control (R2) |
 | Manakov AGO2 eCLIP | human sites | human | threshold calibration, held out |
 
 ## Methods
@@ -249,7 +249,18 @@ whatever the reads say.
 
 ## Results
 
-### R1 — Primary: KSHV chimeric reads
+### R1 — Primary: KSHV chimeric reads, measured two ways
+
+The primary site set is scored by two tests that ask different questions of the same
+model. **Twin AUC** (R1a) asks whether it can tell a real site from a matched decoy over
+the identical window — the cleanest test of discrimination, and what a published
+miRNA-target benchmark normally reports. **Free response** (R1b) hands it whole 3'UTRs and
+a miRNA repertoire and asks where the sites are, with every non-site window competing —
+the task anyone actually runs. A model can do well on the first and poorly on the second,
+and the size of that gap is itself a result, so both are reported rather than one standing
+in for the other.
+
+#### R1a — Twin AUC: a site against its matched decoy
 
 Twin AUC on `kshv_hyb_min2_twin` (sites with ≥2 chimeric reads); CI for MRESeeker.
 
@@ -269,66 +280,11 @@ over the unfiltered set (0.806 all), the direction expected if the signal is rea
 gives MRESeeker 0.776 and TargetScanCnn 0.684. Viral miRNAs are therefore not the harder
 case, and MRESeeker's margin is **wider** on viral miRNAs than on host ones.
 
-### R2 — Comparison with the only prior published evaluation
+#### R1b — Free response: where are the sites, in whole 3'UTRs?
 
-microT-CNN (*Brief Bioinform* 26(1):bbae678, 2025) is the sole published evaluation of any
-model on viral-miRNA→human targeting. It reports recall on positives only, with no
-negatives, no AUROC and no competing tool. Its 2 789 sites are published as a supplementary
-sheet, so the comparison runs on **its exact set** and both sides share a denominator.
-
-Twin AUC on those 2 747 windows:
-
-| stratum | n pairs | **MRESeeker** | TargetScanCnn | Seed6mer | Random |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| all | 2 747 | **0.630** [.612,.649] | 0.550 | 0.532 | 0.496 |
-| 3'UTR | 381 | **0.693** [.643,.740] | 0.633 | 0.556 | 0.496 |
-| CDS | 2 074 | **0.624** [.603,.644] | 0.541 | 0.530 | 0.497 |
-| seed-free | 2 519 | **0.599** [.578,.617] | 0.515 | 0.492 | 0.496 |
-
-Interaction-level recall, counted as the paper counts, plus a matched-FPR column in which
-every predictor spends the same false-positive rate on the viral negatives:
-
-| | @0.5 | @0.7 | @10% FPR | @30% | @50% |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| microT-CNN (reported) | 0.510 | 0.312 | n/a | n/a | n/a |
-| **MRESeeker** | 0.295 | 0.092 | **0.270** | **0.494** | **0.662** |
-| TargetScanCnn | 0.698 | 0.516 | 0.177 | 0.389 | 0.572 |
-| Seed6mer | 0.082 | 0.082 | 0.082 | 0.082 | 0.082 |
-| Random | 0.542 | 0.341 | 0.124 | 0.336 | 0.534 |
-
-A uniform-random predictor exceeds microT-CNN's published recall at both thresholds. This
-does not indicate that model is no better than chance; it shows that **recall on positives
-cannot distinguish models**, because it is not paid for by any false-positive budget. The
-same effect inverts the ranking: TargetScanCnn leads the raw recall columns and places third
-of four on twin AUC. Only the matched-FPR columns support a cross-model comparison, and a
-negative-free evaluation cannot enter them, having no FPR. Seed6mer is flat because it is
-binary — a single operating point (0.6% FPR, 5.3% recall) that cannot be loosened.
-
-### R3 — Gene-level arm (does this gene interact at all?)
-
-Most published viral-miRNA evidence has no coordinates. `eval_transcript.py` therefore scores
-every 50-nt window of a gene's longest 3'UTR and takes the maximum as the pair's score.
-
-| AUROC | n pairs | **MRESeeker** | TargetScanCnn | Seed6mer | **Random** |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| all | 4 365 | **0.603** | 0.558 | 0.542 | **0.499** |
-| EBV | 2 894 | **0.614** | 0.565 | 0.553 | **0.505** |
-| KSHV | 1 471 | **0.580** | 0.544 | 0.520 | **0.487** |
-
-The ordering matches the site level, but all values are much lower. This is expected: asking
-only *whether* a gene is a target discards localisation, which is what the model provides.
-It is also the weakest evidence here — a pair can be genuine while no 3'UTR window contains
-the site, since ~76% of chimeric footprints fall outside the 3'UTR. Read as coverage of
-non-site-level evidence, not as a headline.
-
-### R4 — Free-response scan: where are the sites, in whole 3'UTRs?
-
-Twin AUC asks a model to rank one positive window above one matched decoy. That is the
-right test for discrimination, but it is not the task anyone runs: there you are handed a
-transcript and a miRNA repertoire and asked **where the sites are**, with every non-site
-window competing. `froc_scan.py` slides a 50-nt window (step 10) across the per-gene
-genomic union of 1 260 3'UTRs — 2.98 Mb — and scores it against each of the 20 KSHV
-miRNAs: **5 977 100 (window, miRNA) slots, of which 2 567 are positives (0.043%)**.
+`froc_scan.py` slides a 50-nt window (step 10) across the per-gene genomic union of
+1 260 3'UTRs — 2.98 Mb — and scores it against each of the 20 KSHV miRNAs:
+**5 977 100 (window, miRNA) slots, of which 2 567 are positives (0.043%)**.
 
 Adjacent passing windows are merged into one detection, since a window stepping by 10
 covers a site ~8×; a positive counts as found if any overlapping window passes. Thresholds
@@ -403,7 +359,165 @@ A gene-ordering ladder (`viral_froc_ladder_utr3.csv`, 200 permutations) asks how
 the first N positives exposed each model had found. Recall per rung is flat to three
 decimals (MRESeeker at ≤10×P: 0.370, 0.369, 0.370, 0.369, 0.368 across rungs 500–2 500),
 so there is no depth dependence to report — the ladder's content is its slope.
+### R2 — EBV: the same two tests on a second virus, in two new cell lines
 
+Everything above at coordinate level comes from one virus, one cell line and one
+laboratory, which is the single largest threat to it. The EBV supplement publishes pairs
+without coordinates, and GEO's processed CLASH tables add nothing — two columns, a pair
+and a normalised value. The raw chimeric reads are in SRA, so the coordinates are
+recoverable by calling the chimeras again. Reprocessing GSE147228 (22 GB, six libraries)
+yields **1 272 699 chimeras** and four EBV site sets in two cell lines, SNU719 (gastric
+carcinoma) and Akata (Burkitt's lymphoma), with the human-miRNA hybrids from the same
+reads as a protocol-matched host control. Pipeline, gates and the check against the
+authors' own published pair list: [`src/viral/README.md` §3i](../../src/viral/README.md).
+
+**This is a replication, not a re-reading of the same data.** A different virus, different
+miRNAs, different cells, a different laboratory's library prep — and our own chimera
+calling rather than author-processed `.hyb` tables. **37 of 40 EBV miRNAs are seed-novel to
+the model**, so the EBV arm is very nearly a held-out-seed test by construction.
+
+**Twin AUC**, both read-support tiers, CI for MRESeeker:
+
+| set | n pairs | **MRESeeker** | TargetScanCnn | Seed6mer | Random |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `ebv_snu719_min2_twin` | 37 571 | **0.817** [.813,.821] | 0.643 | 0.578 | 0.502 |
+| `ebv_akata_min2_twin` | 239 | **0.874** [.833,.916] | 0.787 | 0.680 | 0.515 |
+| `ebv_snu719_twin` (≥1 read) | 87 520 | **0.797** [.794,.799] | 0.638 | 0.560 | 0.501 |
+| `ebv_akata_twin` (≥1 read) | 1 729 | **0.820** [.802,.839] | 0.667 | 0.599 | 0.524 |
+| *KSHV `min2`, for reference* | *21 754* | *0.815* | *0.674* | *0.576* | *0.493* |
+
+SNU719 lands at **0.817** against KSHV's 0.815 — the same number on a second virus, with a
+CI four times tighter because the set is 1.7× larger. Requiring ≥2 reads raises every
+value, as on KSHV. MRESeeker's margin over TargetScanCnn is **wider** here than on KSHV
+(+0.174 vs +0.141).
+
+**Strata on `ebv_snu719_min2_twin`**, the set large enough to carry them:
+
+| stratum | n pairs | **MRESeeker** | TargetScanCnn | Seed6mer | Random |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| all | 37 571 | **0.817** [.813,.821] | 0.643 | 0.578 | 0.502 |
+| 3'UTR | 15 815 | **0.852** [.846,.857] | 0.655 | 0.598 | 0.499 |
+| CDS | 19 925 | **0.794** [.788,.800] | 0.635 | 0.564 | 0.503 |
+| seed-free | 31 309 | **0.781** [.777,.786] | 0.575 | 0.494 | 0.500 |
+| seed-novel | 37 326 | **0.817** [.813,.821] | 0.642 | 0.577 | 0.502 |
+| seed-shared | 245 | **0.878** [.837,.918] | 0.763 | 0.671 | 0.498 |
+
+The stratum pattern reproduces KSHV's exactly: 3'UTR above CDS, seed-free well above
+chance, seed-shared highest. On the 31 309 pairs with no canonical seed match MRESeeker
+holds **0.781** while Seed6mer sits at its arithmetic floor (0.494) and TargetScanCnn
+falls to 0.575 — the same ordering, on miRNAs the model has never seen a seed for.
+
+**Host control, from the same libraries.** Human-miRNA hybrids give MRESeeker 0.839
+(SNU719) and 0.887 (Akata), against TargetScanCnn's 0.725 and 0.771. As on KSHV, the
+viral miRNAs are not the easier case for the model relative to its competitor, and the
+EBV numbers are not an artifact of these libraries being unusually clean.
+
+**Free-response scan, EBV 3'UTRs.** The same construction as R1b, per cell line. SNU719 is
+4 866 genes / 13.53 Mb / 40 miRNAs = **54 215 640 (window, miRNA) slots** — 9.1× the KSHV
+scan — of which 12 640 are positives; Akata is 82 genes / 0.26 Mb / 27 miRNAs = 699 273
+slots and 109 positives.
+
+| SNU719, recall / precision | ≤0.1×P | ≤1×P | ≤10×P | ≤100×P |
+| --- | ---: | ---: | ---: | ---: |
+| **MRESeeker** | **5.93%** / **38.3%** | **16.29%** / **14.3%** | **33.34%** / **3.2%** | **56.49%** / 0.58% |
+| TargetScanCnn | 0.82% / 7.7% | 5.52% / 5.4% | 19.40% / 1.9% | 37.98% / 0.39% |
+| Seed6mer | 0.13% / 8.8% | 1.07% / 3.3% | 1.07% / 3.3% | 21.95% / **1.7%** |
+| **Random** | 0% / 0% | 0.01% / 0.01% | 0.40% / 0.04% | 3.98% / 0.04% |
+
+| Akata, recall / precision | ≤0.1×P | ≤1×P | ≤10×P | ≤100×P |
+| --- | ---: | ---: | ---: | ---: |
+| **MRESeeker** | **24.8%** / **75.0%** | **56.0%** / **36.5%** | **65.1%** / **6.1%** | **77.1%** / 0.80% |
+| TargetScanCnn | 0.9% / 50.0% | 10.1% / 9.2% | 44.0% / 4.3% | 62.4% / 0.72% |
+| Seed6mer | 0% / 0% | 0.9% / 1.4% | 0.9% / 1.4% | 46.8% / 2.2% |
+| **Random** | 0% / 0% | 0% / 0% | 0% / 0% | 1.8% / 0.02% |
+
+The R1b result holds on both cell lines: MRESeeker leads at every budget, by the widest
+factor where precision is usable. At the matched ≤1×P budget it recovers **2 059 sites
+against TargetScanCnn's 698** on SNU719 (2.9×, at 2.6× the precision) and **61 against 11**
+on Akata (5.5×, at 4.0×). TargetScanCnn again fails to clear the 6mer baseline on
+precision at the permissive rungs, while MRESeeker clears it throughout. Operating points
+are in `results/viral_froc_ebv_{snu719,akata}_min2_utr3.csv`, the curves in the matching
+`_curve_` files, and SNU719's gene-subset tables — recall/precision and absolute counts,
+200 random gene orderings — in
+[`froc_subsets_ebv_snu719_min2_utr3.md`](froc_subsets_ebv_snu719_min2_utr3.md).
+
+Four things to read carefully:
+
+- **Akata is small.** 239 twin pairs and 109 scanned positives, because its three
+  libraries yielded 100 904 chimeras to SNU719's 1 171 795 — a depth difference in the
+  libraries, not the pipeline. Its twin AUC CI spans .833–.916. Read Akata as consistent
+  with SNU719, never as a precise value, and note that at ≤0.1×P its 75.0% precision rests
+  on 27 hits and 9 false calls.
+- **3 194 of SNU719's 15 834 positives (20%) are outside the scanned union** and are not
+  counted in the recall denominator. The scan covers the per-gene genomic union of 3'UTRs
+  it could build; sites on transcripts that contribute no usable 3'UTR interval cannot be
+  found by construction, so excluding them is correct, but it means the denominator is
+  12 640, not 15 834.
+- **Precision is lower than KSHV's at matched budget** (14.3% vs 15.7% at ≤1×P) on a scan
+  with 4.9× the positives. The positive density is comparable (0.023% vs 0.043%); the
+  difference is that the EBV repertoire is twice as large, so every window is scored
+  against 40 miRNAs rather than 20 and each one is a chance to be wrong.
+- **Seed6mer's ceiling moves between cell lines** — 22.0% of SNU719's scanned sites
+  contain a canonical 6mer match to their own miRNA, against 46.8% of Akata's and 21.5% of
+  KSHV's. The EBV BART miRNAs are not uniformly more or less canonical than KSHV's; the
+  depth difference between the two EBV sets is doing the work.
+
+Akata has no ladder or gene-subset table: 109 positives is below the smallest rung (500),
+and `froc_scan.py` now reports that rather than writing an empty file. SNU719's ladder
+(`viral_froc_ladder_ebv_snu719_min2_utr3.csv`, 200 permutations) is flat to three decimals
+as KSHV's is — at ≤1×P MRESeeker found 82.1 / 162.1 / 242.8 / 323.6 / 405.5 of the first
+500–2 500 positives exposed, against TargetScanCnn's 28.0 / 54.5 / 81.4 / 108.8 / 136.2 —
+so again there is no depth dependence to report.
+### R3 — Gene-level arm (does this gene interact at all?)
+
+Most published viral-miRNA evidence has no coordinates. `eval_transcript.py` therefore scores
+every 50-nt window of a gene's longest 3'UTR and takes the maximum as the pair's score.
+
+| AUROC | n pairs | **MRESeeker** | TargetScanCnn | Seed6mer | **Random** |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| all | 4 365 | **0.603** | 0.558 | 0.542 | **0.499** |
+| EBV | 2 894 | **0.614** | 0.565 | 0.553 | **0.505** |
+| KSHV | 1 471 | **0.580** | 0.544 | 0.520 | **0.487** |
+
+The ordering matches the site level, but all values are much lower. This is expected: asking
+only *whether* a gene is a target discards localisation, which is what the model provides.
+It is also the weakest evidence here — a pair can be genuine while no 3'UTR window contains
+the site, since ~76% of chimeric footprints fall outside the 3'UTR. Read as coverage of
+non-site-level evidence, not as a headline.
+### R4 — Comparison with the only prior published evaluation
+
+microT-CNN (*Brief Bioinform* 26(1):bbae678, 2025) is the sole published evaluation of any
+model on viral-miRNA→human targeting. It reports recall on positives only, with no
+negatives, no AUROC and no competing tool. Its 2 789 sites are published as a supplementary
+sheet, so the comparison runs on **its exact set** and both sides share a denominator.
+
+Twin AUC on those 2 747 windows:
+
+| stratum | n pairs | **MRESeeker** | TargetScanCnn | Seed6mer | Random |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| all | 2 747 | **0.630** [.612,.649] | 0.550 | 0.532 | 0.496 |
+| 3'UTR | 381 | **0.693** [.643,.740] | 0.633 | 0.556 | 0.496 |
+| CDS | 2 074 | **0.624** [.603,.644] | 0.541 | 0.530 | 0.497 |
+| seed-free | 2 519 | **0.599** [.578,.617] | 0.515 | 0.492 | 0.496 |
+
+Interaction-level recall, counted as the paper counts, plus a matched-FPR column in which
+every predictor spends the same false-positive rate on the viral negatives:
+
+| | @0.5 | @0.7 | @10% FPR | @30% | @50% |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| microT-CNN (reported) | 0.510 | 0.312 | n/a | n/a | n/a |
+| **MRESeeker** | 0.295 | 0.092 | **0.270** | **0.494** | **0.662** |
+| TargetScanCnn | 0.698 | 0.516 | 0.177 | 0.389 | 0.572 |
+| Seed6mer | 0.082 | 0.082 | 0.082 | 0.082 | 0.082 |
+| Random | 0.542 | 0.341 | 0.124 | 0.336 | 0.534 |
+
+A uniform-random predictor exceeds microT-CNN's published recall at both thresholds. This
+does not indicate that model is no better than chance; it shows that **recall on positives
+cannot distinguish models**, because it is not paid for by any false-positive budget. The
+same effect inverts the ranking: TargetScanCnn leads the raw recall columns and places third
+of four on twin AUC. Only the matched-FPR columns support a cross-model comparison, and a
+negative-free evaluation cannot enter them, having no FPR. Seed6mer is flat because it is
+binary — a single operating point (0.6% FPR, 5.3% recall) that cannot be loosened.
 ### R5 — Does the genomic window convention cost anything? (spliced-window control)
 
 Every window in this folder is cut from genomic hg38 around the MRE midpoint, so a site
@@ -464,116 +578,6 @@ The spliced sets are scored and pinned alongside the rest (`results/viral_evalua
 92 rows; `src/viral/expected/viral_evaluation.tsv`), so the control is reproducible rather
 than a one-off check. Adding them left all 141 pre-existing rows bit-identical.
 
-### R6 — EBV: the same two tests on a second virus, in two new cell lines
-
-Everything above at coordinate level comes from one virus, one cell line and one
-laboratory, which is the single largest threat to it. The EBV supplement publishes pairs
-without coordinates, and GEO's processed CLASH tables add nothing — two columns, a pair
-and a normalised value. The raw chimeric reads are in SRA, so the coordinates are
-recoverable by calling the chimeras again. Reprocessing GSE147228 (22 GB, six libraries)
-yields **1 272 699 chimeras** and four EBV site sets in two cell lines, SNU719 (gastric
-carcinoma) and Akata (Burkitt's lymphoma), with the human-miRNA hybrids from the same
-reads as a protocol-matched host control. Pipeline, gates and the check against the
-authors' own published pair list: [`src/viral/README.md` §3i](../../src/viral/README.md).
-
-**This is a replication, not a re-reading of the same data.** A different virus, different
-miRNAs, different cells, a different laboratory's library prep — and our own chimera
-calling rather than author-processed `.hyb` tables. **37 of 40 EBV miRNAs are seed-novel to
-the model**, so the EBV arm is very nearly a held-out-seed test by construction.
-
-**Twin AUC**, both read-support tiers, CI for MRESeeker:
-
-| set | n pairs | **MRESeeker** | TargetScanCnn | Seed6mer | Random |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `ebv_snu719_min2_twin` | 37 571 | **0.817** [.813,.821] | 0.643 | 0.578 | 0.502 |
-| `ebv_akata_min2_twin` | 239 | **0.874** [.833,.916] | 0.787 | 0.680 | 0.515 |
-| `ebv_snu719_twin` (≥1 read) | 87 520 | **0.797** [.794,.799] | 0.638 | 0.560 | 0.501 |
-| `ebv_akata_twin` (≥1 read) | 1 729 | **0.820** [.802,.839] | 0.667 | 0.599 | 0.524 |
-| *KSHV `min2`, for reference* | *21 754* | *0.815* | *0.674* | *0.576* | *0.493* |
-
-SNU719 lands at **0.817** against KSHV's 0.815 — the same number on a second virus, with a
-CI four times tighter because the set is 1.7× larger. Requiring ≥2 reads raises every
-value, as on KSHV. MRESeeker's margin over TargetScanCnn is **wider** here than on KSHV
-(+0.174 vs +0.141).
-
-**Strata on `ebv_snu719_min2_twin`**, the set large enough to carry them:
-
-| stratum | n pairs | **MRESeeker** | TargetScanCnn | Seed6mer | Random |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| all | 37 571 | **0.817** [.813,.821] | 0.643 | 0.578 | 0.502 |
-| 3'UTR | 15 815 | **0.852** [.846,.857] | 0.655 | 0.598 | 0.499 |
-| CDS | 19 925 | **0.794** [.788,.800] | 0.635 | 0.564 | 0.503 |
-| seed-free | 31 309 | **0.781** [.777,.786] | 0.575 | 0.494 | 0.500 |
-| seed-novel | 37 326 | **0.817** [.813,.821] | 0.642 | 0.577 | 0.502 |
-| seed-shared | 245 | **0.878** [.837,.918] | 0.763 | 0.671 | 0.498 |
-
-The stratum pattern reproduces KSHV's exactly: 3'UTR above CDS, seed-free well above
-chance, seed-shared highest. On the 31 309 pairs with no canonical seed match MRESeeker
-holds **0.781** while Seed6mer sits at its arithmetic floor (0.494) and TargetScanCnn
-falls to 0.575 — the same ordering, on miRNAs the model has never seen a seed for.
-
-**Host control, from the same libraries.** Human-miRNA hybrids give MRESeeker 0.839
-(SNU719) and 0.887 (Akata), against TargetScanCnn's 0.725 and 0.771. As on KSHV, the
-viral miRNAs are not the easier case for the model relative to its competitor, and the
-EBV numbers are not an artifact of these libraries being unusually clean.
-
-**Free-response scan, EBV 3'UTRs.** The same construction as R4, per cell line. SNU719 is
-4 866 genes / 13.53 Mb / 40 miRNAs = **54 215 640 (window, miRNA) slots** — 9.1× the KSHV
-scan — of which 12 640 are positives; Akata is 82 genes / 0.26 Mb / 27 miRNAs = 699 273
-slots and 109 positives.
-
-| SNU719, recall / precision | ≤0.1×P | ≤1×P | ≤10×P | ≤100×P |
-| --- | ---: | ---: | ---: | ---: |
-| **MRESeeker** | **5.93%** / **38.3%** | **16.29%** / **14.3%** | **33.34%** / **3.2%** | **56.49%** / 0.58% |
-| TargetScanCnn | 0.82% / 7.7% | 5.52% / 5.4% | 19.40% / 1.9% | 37.98% / 0.39% |
-| Seed6mer | 0.13% / 8.8% | 1.07% / 3.3% | 1.07% / 3.3% | 21.95% / **1.7%** |
-| **Random** | 0% / 0% | 0.01% / 0.01% | 0.40% / 0.04% | 3.98% / 0.04% |
-
-| Akata, recall / precision | ≤0.1×P | ≤1×P | ≤10×P | ≤100×P |
-| --- | ---: | ---: | ---: | ---: |
-| **MRESeeker** | **24.8%** / **75.0%** | **56.0%** / **36.5%** | **65.1%** / **6.1%** | **77.1%** / 0.80% |
-| TargetScanCnn | 0.9% / 50.0% | 10.1% / 9.2% | 44.0% / 4.3% | 62.4% / 0.72% |
-| Seed6mer | 0% / 0% | 0.9% / 1.4% | 0.9% / 1.4% | 46.8% / 2.2% |
-| **Random** | 0% / 0% | 0% / 0% | 0% / 0% | 1.8% / 0.02% |
-
-The R4 result holds on both cell lines: MRESeeker leads at every budget, by the widest
-factor where precision is usable. At the matched ≤1×P budget it recovers **2 059 sites
-against TargetScanCnn's 698** on SNU719 (2.9×, at 2.6× the precision) and **61 against 11**
-on Akata (5.5×, at 4.0×). TargetScanCnn again fails to clear the 6mer baseline on
-precision at the permissive rungs, while MRESeeker clears it throughout. Operating points
-are in `results/viral_froc_ebv_{snu719,akata}_min2_utr3.csv`, the curves in the matching
-`_curve_` files, and SNU719's gene-subset tables — recall/precision and absolute counts,
-200 random gene orderings — in
-[`froc_subsets_ebv_snu719_min2_utr3.md`](froc_subsets_ebv_snu719_min2_utr3.md).
-
-Four things to read carefully:
-
-- **Akata is small.** 239 twin pairs and 109 scanned positives, because its three
-  libraries yielded 100 904 chimeras to SNU719's 1 171 795 — a depth difference in the
-  libraries, not the pipeline. Its twin AUC CI spans .833–.916. Read Akata as consistent
-  with SNU719, never as a precise value, and note that at ≤0.1×P its 75.0% precision rests
-  on 27 hits and 9 false calls.
-- **3 194 of SNU719's 15 834 positives (20%) are outside the scanned union** and are not
-  counted in the recall denominator. The scan covers the per-gene genomic union of 3'UTRs
-  it could build; sites on transcripts that contribute no usable 3'UTR interval cannot be
-  found by construction, so excluding them is correct, but it means the denominator is
-  12 640, not 15 834.
-- **Precision is lower than KSHV's at matched budget** (14.3% vs 15.7% at ≤1×P) on a scan
-  with 4.9× the positives. The positive density is comparable (0.023% vs 0.043%); the
-  difference is that the EBV repertoire is twice as large, so every window is scored
-  against 40 miRNAs rather than 20 and each one is a chance to be wrong.
-- **Seed6mer's ceiling moves between cell lines** — 22.0% of SNU719's scanned sites
-  contain a canonical 6mer match to their own miRNA, against 46.8% of Akata's and 21.5% of
-  KSHV's. The EBV BART miRNAs are not uniformly more or less canonical than KSHV's; the
-  depth difference between the two EBV sets is doing the work.
-
-Akata has no ladder or gene-subset table: 109 positives is below the smallest rung (500),
-and `froc_scan.py` now reports that rather than writing an empty file. SNU719's ladder
-(`viral_froc_ladder_ebv_snu719_min2_utr3.csv`, 200 permutations) is flat to three decimals
-as KSHV's is — at ≤1×P MRESeeker found 82.1 / 162.1 / 242.8 / 323.6 / 405.5 of the first
-500–2 500 positives exposed, against TargetScanCnn's 28.0 / 54.5 / 81.4 / 108.8 / 136.2 —
-so again there is no depth dependence to report.
-
 ## Controls
 
 | control | purpose | outcome |
@@ -597,7 +601,7 @@ confirms the miRNA-to-site assignment end to end.
 
 - **Coordinate-level results cover two gammaherpesviruses, by reprocessing.** No EBV
   hybrid *coordinates* are published — the supplement and the GEO processed tables are both
-  pair-level — so the EBV window-level arm (R6) exists only because the raw CLASH reads
+  pair-level — so the EBV window-level arm (R2) exists only because the raw CLASH reads
   were re-called from SRA here. It therefore rests on our chimera calling rather than an
   author-processed table. That is checked, not assumed: our calls recover 88.0% of the
   authors' top-100 published pairs with a monotone decay into their single-read tail
@@ -655,7 +659,7 @@ Three tiers:
 `.hyb` tables from GEO; microT-CNN's supplementary table (Europe PMC `PMC11685103`);
 Ungerleider's hybrid workbook (`PMC8130916`); the TarBase v9 viral bulk export.
 
-**Not fetched, and not in the deposit: the EBV CLASH arm (R6).** Rebuilding it needs the
+**Not fetched, and not in the deposit: the EBV CLASH arm (R2).** Rebuilding it needs the
 six GSE147228 SRA runs (22 GB), an `sra-tools` + `cutadapt` + `bowtie2` environment, a
 820 MB index (~1 h) and ~6 h of alignment and chimera calling, followed by ~12 h of
 TargetScanCnn at 56 workers for the SNU719 scan. The pipeline is committed
@@ -703,7 +707,7 @@ pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/e
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/eval_transcript.py score
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/check_expected.py
 
-# free-response arm (R4). predict is the expensive step: MRESeeker ~40 min,
+# free-response arm (R1b). predict is the expensive step: MRESeeker ~40 min,
 # TargetScanCnn ~11.5 h at 145 rows/s over 5 977 100 rows.
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/froc_scan.py build   --arm utr3
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/froc_scan.py predict MRESeeker Seed6mer Random --arm utr3
@@ -712,7 +716,7 @@ pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/f
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/froc_scan.py ladder  --arm utr3
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/froc_scan.py subsets --arm utr3
 
-# EBV arm (R6). The site sets come from src/viral/README.md §5; everything below runs from
+# EBV arm (R2). The site sets come from src/viral/README.md §5; everything below runs from
 # them. --workers shards the miRBench encoder and TF inference: ~1 290 rows/s on 56 workers
 # against ~120 serial, which is ~12 h rather than 5 days on SNU719's 54.2 M rows.
 for ds in ebv_akata_min2 ebv_snu719_min2; do
