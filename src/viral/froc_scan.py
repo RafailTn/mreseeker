@@ -108,7 +108,12 @@ N_GRID = 240                  # threshold grid points for the FROC sweep
 # runs and be charged almost no false calls. Capping the call rate keeps the
 # reported points in the regime where a detection still localises a site.
 MAX_CALL_RATE = 0.10
-LADDERS = {"utr3": (500, 1000, 1500, 2000, 2500),
+# Rungs are filtered by each dataset's own positive count, so a rung larger than P is
+# simply dropped: KSHV (P = 2 567) keeps the first five, SNU719 (P = 12 640) uses all
+# nine. The top four exist because the KSHV-sized rungs stop at 20% of SNU719's sites.
+# The 12 500 rung is 98.9% of SNU719's positives, so it is effectively the full scan and
+# its spread is not a sampling spread -- read it as the whole-dataset number.
+LADDERS = {"utr3": (500, 1000, 1500, 2000, 2500, 5000, 7500, 10000, 12500),
            "all": (2000, 4000, 6000, 8000, 10000)}
 N_PERM = 200                  # random gene orderings for the ladder
 # Subset table (`subsets`): gene subsets holding this many sites each, every one scored

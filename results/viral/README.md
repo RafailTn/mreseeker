@@ -465,9 +465,21 @@ Four things to read carefully:
 Akata has no ladder or gene-subset table: 109 positives is below the smallest rung (500),
 and `froc_scan.py` now reports that rather than writing an empty file. SNU719's ladder
 (`viral_froc_ladder_ebv_snu719_min2_utr3.csv`, 200 permutations) is flat to three decimals
-as KSHV's is — at ≤1×P MRESeeker found 82.1 / 162.1 / 242.8 / 323.6 / 405.5 of the first
-500–2 500 positives exposed, against TargetScanCnn's 28.0 / 54.5 / 81.4 / 108.8 / 136.2 —
-so again there is no depth dependence to report.
+as KSHV's is. Genes are taken in a random order and the question at each rung is how many
+of the first N positives exposed a model had found. SNU719's rungs run to 12 500 rather
+than stopping at the KSHV-sized 2 500, which is only 20% of its 12 640 positives:
+
+| sites found of the first N exposed, ≤1×P | 500 | 1,000 | 1,500 | 2,000 | 2,500 | 5,000 | 7,500 | 10,000 | 12,500 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **MRESeeker** | **82.1** | **162.1** | **242.8** | **323.6** | **405.5** | **807.6** | **1,214.8** | **1,624.8** | **2,035.9** |
+| TargetScanCnn | 28.0 | 54.5 | 81.4 | 108.8 | 136.2 | 271.5 | 411.0 | 550.1 | 689.6 |
+| Seed6mer | 5.8 | 11.1 | 16.5 | 21.9 | 27.4 | 53.2 | 79.3 | 106.5 | 133.5 |
+| Random | 0.0 | 0.1 | 0.1 | 0.1 | 0.2 | 0.3 | 0.5 | 0.8 | 1.0 |
+
+Every row is linear in N, which is the point: recall is 0.1642 … 0.1629 for MRESeeker and
+0.0560 … 0.0552 for TargetScanCnn across a 25-fold range of depth, so there is no depth
+dependence even over the whole dataset, and the ~2.9× lead is flat. The 12 500 rung is
+98.9% of all positives, so it is the whole-scan number rather than a sample.
 ### R3 — Gene-level arm (does this gene interact at all?)
 
 Most published viral-miRNA evidence has no coordinates. `eval_transcript.py` therefore scores
