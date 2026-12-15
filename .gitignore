@@ -59,6 +59,15 @@ errors/
 !results/viral_froc_utr3.csv
 !results/viral_froc_curve_utr3.csv
 !results/viral_froc_ladder_utr3.csv
+# The same files for the two EBV arms (R2). Tracked for the same reason as the KSHV ones,
+# and more so: rebuilding them needs 22 GB of SRA reads reprocessed, which fetch_data.sh
+# does not do, so the numbers would otherwise exist only on one machine. Akata has no
+# ladder: 109 positives is below the smallest rung (500).
+!results/viral_froc_ebv_snu719_min2_utr3.csv
+!results/viral_froc_curve_ebv_snu719_min2_utr3.csv
+!results/viral_froc_ladder_ebv_snu719_min2_utr3.csv
+!results/viral_froc_ebv_akata_min2_utr3.csv
+!results/viral_froc_curve_ebv_akata_min2_utr3.csv
 # Frozen-backbone probe and KSHV->EBV transfer arm (src/viral/finetune.py).
 !results/viral_probe.csv
 # The viral benchmark's findings write-up (results/* is ignored, so unignore the dir first).
