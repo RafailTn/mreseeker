@@ -270,8 +270,8 @@ Twin AUC on `kshv_hyb_min2_twin` (sites with ≥2 chimeric reads); CI for MRESee
 | 3'UTR | 5 144 | **0.852** [.837,.865] | 0.688 | 0.593 | 0.481 |
 | CDS | 15 188 | **0.803** [.794,.812] | 0.668 | 0.572 | 0.496 |
 | seed-free | 18 138 | **0.779** [.771,.788] | 0.614 | 0.493 | 0.495 |
-| seed-novel | 20 952 | **0.811** [.803,.818] | 0.670 | 0.574 | 0.492 |
-| seed-shared | 802 | **0.923** [.895,.948] | 0.798 | 0.591 | 0.519 |
+| seed-novel | 20 952 | **0.811** [.803,.818] | 0.670 | 0.575 | 0.492 |
+| seed-shared | 802 | **0.923** [.895,.948] | 0.798 | 0.617 | 0.519 |
 
 MRESeeker leads in every stratum by ≈0.14. Requiring ≥2 reads raises every number slightly
 over the unfiltered set (0.806 all), the direction expected if the signal is real.
@@ -604,7 +604,7 @@ than a one-off check. Adding them left all 141 pre-existing rows bit-identical.
 | **Seed enrichment vs shuffled miRNAs** | model-independent check that sites are real | 9.5–14.2× on KSHV hybrids, 8.7–31.0× on the six EBV sets (rising with read support, as it should); ~2× on TarBase |
 | **3'UTR length matching** | gene-level max-over-windows otherwise detects UTR length | `Random` AUROC **0.4990** ⇒ arm valid; medians 2 458 vs 2 402 nt |
 | **Expression/accessibility matching** | decoy genes are targets of *other* viral miRNAs (7 875 of 19 467) | removes "is this gene expressed" as a shortcut |
-| **Regression suite** | every published number is pinned | `check_expected.py` → `OK` |
+| **Regression suite** | catches a moved number *and* a mistranscribed one | `check_expected.py` → `OK`: eight reported CSVs value by value against `src/viral/expected/`, plus the 95 table cells of R1a here and §3.1–3.3 of `paper_el.md` against those CSVs |
 
 A deletion mutant is the only one of these that no computational control can replace: it
 confirms the miRNA-to-site assignment end to end.
@@ -696,8 +696,9 @@ the sites from the reads rather than trust the deposit.
 Every number quoted in R2 also sits in a tracked CSV — `viral_froc_{,curve_,ladder_}ebv_*`
 and `viral_evaluation.csv` — so the tables can be rebuilt and audited with no download at
 all. `check_expected.py` pins the twin-AUC rows; the EBV FROC CSVs stay out of that
-script's presence list so the check still passes for anyone who fetched only the first
-archive.
+script's list so the check still passes for anyone who fetched only the first
+archive — so an EBV number in R2 is reproducible from its CSV but is *not* pinned, and
+moves silently if the arm is rebuilt.
 
 **In the repository.** `cnn_checkpoints/mreseeker.pt`, `src/viral/train_seeds.txt`
 (1 001 training seeds), `data/mirbase_mature_hg38.tsv`, and the regression pins in
@@ -718,8 +719,8 @@ place, `eval_viral.py score` and `froc_scan.py score` reproduce the twin-set and
 tables in minutes. The gene-level and microT-recall arms need two build steps first --
 `microt_sites.py` + `build_windows.py`, and `gene_pairs.py` + `eval_transcript.py build`
 (README §5) -- because the deposit carries the site sets, not these two intermediates.
-`check_expected.py` pins the result and now fails if any reported CSV is missing rather
-than only if its values moved.
+`check_expected.py` pins the result: every reported CSV is compared value by value, and
+its absence is its own failure rather than a silent pass.
 
 **Verified reproducibility.** From an isolated extraction of the tree at the publication
 commit, with the prediction caches in place, every committed CSV regenerates
@@ -733,6 +734,8 @@ that file and it passes.
 ## Reproduction
 
 ```bash
+MB="pixi run --frozen --manifest-path dependencies/mirbench/pixi.toml python3"
+
 bash src/viral/fetch_data.sh          # inputs; asserts hg38 + GENCODE, fetches the rest
 # build order for every site set: src/viral/README.md §5
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/eval_viral.py score
@@ -743,7 +746,7 @@ pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/c
 # TargetScanCnn ~11.5 h at 145 rows/s over 5 977 100 rows.
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/froc_scan.py build   --arm utr3
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/froc_scan.py predict MRESeeker Seed6mer Random --arm utr3
-/mnt/raid1/rafail/envs/mirbench/bin/python src/viral/froc_scan.py predict TargetScanCnn_McGeary2019 --arm utr3
+$MB src/viral/froc_scan.py predict TargetScanCnn_McGeary2019 --arm utr3
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/froc_scan.py score   --arm utr3
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/froc_scan.py ladder  --arm utr3
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/froc_scan.py subsets --arm utr3
@@ -756,7 +759,7 @@ for ds in ebv_akata_min2 ebv_snu719_min2; do
         src/viral/froc_scan.py build --arm utr3 --dataset $ds
   pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 \
         src/viral/froc_scan.py predict MRESeeker Seed6mer Random --arm utr3 --dataset $ds
-  /mnt/raid1/rafail/envs/mirbench/bin/python src/viral/froc_scan.py predict \
+  $MB src/viral/froc_scan.py predict \
         TargetScanCnn_McGeary2019 --arm utr3 --dataset $ds --workers 56
   for cmd in score ladder subsets; do
     pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 \
@@ -770,7 +773,12 @@ Outputs: `results/viral_evaluation.csv` (twin AUC, CI, `twin_p`, recall columns)
 `results/viral_microt_fpr_sweep.csv`, `results/viral_froc_utr3.csv`,
 `viral_froc_curve_utr3.csv`, `viral_froc_ladder_utr3.csv`,
 `results/figures/panel_viral.{png,svg,pdf}`.
-`check_expected.py` pins every number above against `src/viral/expected/`.
+`check_expected.py` pins every CSV above against `src/viral/expected/`, value by value,
+and re-derives the tables of R1a and of `paper_el.md` §3.1–3.3 from them. What it does
+**not** cover: numbers that appear only in prose (the coordinate-provenance percentages,
+the deletion-mutant read counts, the seed-enrichment ratios, the host-arm and spliced-window
+deltas) and the EBV FROC CSVs. Those are reproducible from the scripts named beside them,
+but a change in them does not fail this script.
 
 ## References
 

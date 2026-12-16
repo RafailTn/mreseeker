@@ -1,0 +1,41 @@
+[workspace]
+channels = ["conda-forge"]
+name = "mirbench"
+platforms = ["linux-64"]
+version = "0.1.0"
+
+# The environment every competitor prediction in this repository was produced in:
+# TargetScanCnn_McGeary2019, miRBenchCNN_Manakov, Seed6mer and Random all run through
+# the miRBench package, which needs Python 3.8, TensorFlow 2.13 and torch 1.9 and so
+# cannot share dependencies/cnn (Python 3.12, torch 2.x). Two environments, one per
+# incompatible half of the comparison -- see src/viral/README.md "Running it".
+#
+# Until 2026-12-16 this file did not exist and the baselines were run from an
+# interpreter at a path on one machine, which made every head-to-head number in
+# results/viral/ un-regenerable by anyone else: a reader could reuse the deposited
+# pred_*.npy but could not recompute them. The pins below are the exact versions that
+# produced those arrays (`pip freeze` of that interpreter), so a rebuild is a rebuild
+# and not a re-run of a different model.
+
+[dependencies]
+python = "==3.8.20"
+pip = "*"
+
+[pypi-dependencies]
+# miRBench itself, at the commit the published predictions were made with. The package
+# downloads its model weights on first use (Predictor.prepare_model), so a first run
+# needs network access; the weights land in the miRBench package directory.
+mirbench = { git = "https://github.com/katarinagresova/miRBench", rev = "6a9c9cca8891fc0dea8deab22030fcb6256c2412" }
+# miRBench's predictor module imports all three at module level, so all three are
+# needed even to score a single predictor.
+tensorflow = "==2.13.1"
+torch = "==1.9.0"
+ViennaRNA = "==2.7.0"
+# Pinned because the encoder is numpy-dtype sensitive and pandas 2.x/1.x differ in how
+# they read the TSVs; these are the versions the published arrays were produced under.
+numpy = "==1.24.3"
+pandas = "==2.0.3"
+scikit-learn = "==1.3.2"
+scipy = "==1.10.1"
+biopython = "==1.83"
+h5py = "==3.11.0"

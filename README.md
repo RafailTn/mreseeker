@@ -47,10 +47,21 @@ Manakov et al. (2022).
 The environment is managed with [Pixi](https://pixi.prefix.dev/latest/installation/):
 
 ```bash
-pixi install --manifest-path dependencies/cnn/pixi.toml    # PyTorch + Optuna (CUDA)
+pixi install --manifest-path dependencies/cnn/pixi.toml        # PyTorch + Optuna (CUDA)
+pixi install --manifest-path dependencies/mirbench/pixi.toml   # miRBench competitors
 ```
 
 Each example first enters it with `pixi shell`, then runs the script.
+
+Two environments, because the comparison spans two incompatible stacks: MRESeeker and
+every build step run under `dependencies/cnn` (Python 3.12, torch 2.x), while the
+published predictors it is compared against — `TargetScanCnn_McGeary2019`,
+`miRBenchCNN_Manakov`, `Seed6mer`, `Random` — run through the miRBench package, which
+needs Python 3.8, TensorFlow 2.13 and torch 1.9. The second manifest pins the exact
+versions and the miRBench commit the committed competitor predictions were produced
+with, so they can be recomputed rather than only reused: rebuilding
+`pred_TargetScanCnn_McGeary2019_microt_twin.npy` from it reproduces the deposited array
+bit for bit.
 
 ---
 
@@ -150,7 +161,8 @@ src/figures/          README benchmark panel (+ poster_style.py palette)
 src/viral/            viral-miRNA benchmark: qCLASH hybrids, microT-CNN's own set, TarBase v9
 cnn_checkpoints/      shipped CNN checkpoint
 data/                 eQTL fragment tables and the CNN-TP pair sets
-dependencies/cnn/     Pixi manifest
+dependencies/cnn/      Pixi manifest (MRESeeker, builds, figures)
+dependencies/mirbench/ Pixi manifest (the published predictors it is compared against)
 ```
 
 ---

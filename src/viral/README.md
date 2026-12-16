@@ -446,7 +446,7 @@ from the committed scripts unchanged, whichever way the `.tsv` files arrived.
 | `froc_scan.py` | scan whole 3'UTRs/transcripts; free-response recall at a matched false-call budget | `results/viral_froc_*.csv` |
 | `finetune.py` | frozen-backbone probes (§3h): headroom on KSHV, KSHV→EBV transfer, label-free embedding summaries | `results/viral_probe.csv`, `data/viral/{emb,logit}_*.npy` |
 | `panel_viral.py` | figure | `results/figures/panel_viral.*` |
-| `check_expected.py` | regression test on every published number | `OK` / `FAIL` |
+| `check_expected.py` | regression test: the eight reported CSVs value by value, and the published tables re-derived from them (`--tables-only` for that check alone) | `OK` / `FAIL` |
 
 **Cached arrays and their fingerprints.** Predictions (`data/viral/pred_*.npy`), the FROC
 scan's scores and the stratum sidecars are aligned to their tables by **row position
@@ -466,6 +466,10 @@ only reason `adopt` exists). `--dry-run` reports without writing.
 ## 5. Build order
 
 ```bash
+# The two environments: MRESeeker and every build step under dependencies/cnn,
+# the miRBench competitors under dependencies/mirbench (Python 3.8 + TF 2.13 + torch 1.9).
+MB="pixi run --frozen --manifest-path dependencies/mirbench/pixi.toml python3"
+
 bash src/viral/fetch_data.sh
 
 # microT-CNN's own set
@@ -548,7 +552,7 @@ python3 src/viral/gene_pairs.py
 python3 src/viral/eval_transcript.py build
 
 # predict and score
-/mnt/raid1/rafail/envs/mirbench/bin/python src/viral/eval_viral.py predict \
+$MB src/viral/eval_viral.py predict \
       TargetScanCnn_McGeary2019 Random        # Seed6mer/MRESeeker run under pixi
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 \
       src/viral/eval_viral.py predict MRESeeker
@@ -561,7 +565,7 @@ python3 src/viral/microt_recall.py
 PX="pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3"
 $PX src/viral/froc_scan.py build   --arm utr3
 $PX src/viral/froc_scan.py predict MRESeeker Seed6mer Random --arm utr3
-/mnt/raid1/rafail/envs/mirbench/bin/python src/viral/froc_scan.py predict \
+$MB src/viral/froc_scan.py predict \
       TargetScanCnn_McGeary2019 --arm utr3
 $PX src/viral/froc_scan.py score   --arm utr3
 $PX src/viral/froc_scan.py ladder  --arm utr3
@@ -573,7 +577,7 @@ $PX src/viral/froc_scan.py subsets --arm utr3
 for ds in ebv_akata_min2 ebv_snu719_min2; do
   $PX src/viral/froc_scan.py build   --arm utr3 --dataset $ds
   $PX src/viral/froc_scan.py predict MRESeeker Seed6mer Random --arm utr3 --dataset $ds
-  /mnt/raid1/rafail/envs/mirbench/bin/python src/viral/froc_scan.py predict \
+  $MB src/viral/froc_scan.py predict \
         TargetScanCnn_McGeary2019 --arm utr3 --dataset $ds --workers 56
   for cmd in score ladder subsets; do
     $PX src/viral/froc_scan.py $cmd --arm utr3 --dataset $ds
@@ -632,7 +636,7 @@ longer correct against v47 — hence re-anchoring (§3a).
 **The miRBench competitors are encoder-bound, not GPU-bound.** Measured on this box,
 TargetScanCnn spends 191 rows/s in miRBench's Python encoder (a `Bio.pairwise2` duplex
 alignment per row) and 219 rows/s in TF inference, 102 rows/s combined on 1.5 of 64 cores.
-A GPU can therefore buy at most ~2× — and `envs/mirbench` holds the plain CPU
+A GPU can therefore buy at most ~2× — and `dependencies/mirbench` pins the plain CPU
 `tensorflow 2.13.1` wheel with no CUDA runtime, so using one would mean rebuilding the
 environment that produced every committed competitor number. Sharding both stages across
 processes buys ~10–20× instead: `eval_viral.py --workers N` / `froc_scan.py --workers N`

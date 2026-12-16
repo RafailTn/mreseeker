@@ -4,9 +4,11 @@
 Inputs: data/mirbench_orig/<set>.tsv with columns gene (50-nt MRE window, as built: no re-centring, no row
 removal), noncodingRNA, noncodingRNA_fam, label. Sets: the four miRBench test sets (Klimentova, Hejret, Manakov test,
 Manakov leftout) and four chimeric eCLIP cell-line sets (GSE304955 SAEC, GSE263552 SUM159PT, GSE180129 HSPC and
-Kasumi-1). Runs in a miRBench env (Python 3.8, https://github.com/katarinagresova/miRBench with predictor deps):
+Kasumi-1). Runs in the pinned miRBench env (Python 3.8 + TF 2.13 + torch 1.9; dependencies/mirbench/pixi.toml,
+which pins the miRBench commit these predictions were made with), not in dependencies/cnn:
 
-    <mirbench-env>/bin/python src/figures/mirbench_orig_eval.py [predictor ...]
+    pixi run --frozen --manifest-path dependencies/mirbench/pixi.toml python3 \
+        src/figures/mirbench_orig_eval.py [predictor ...]
 
 Writes data/mirbench_orig/pred_<predictor>_<set>.npy and results/mirbench_orig_evaluation.csv (columns as
 results/mirbench_predictor_evaluation.csv). Pairs already in the CSV are skipped, so a run resumes. Random = uniform
