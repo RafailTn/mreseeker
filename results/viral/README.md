@@ -671,13 +671,33 @@ Three tiers:
 `.hyb` tables from GEO; microT-CNN's supplementary table (Europe PMC `PMC11685103`);
 Ungerleider's hybrid workbook (`PMC8130916`); the TarBase v9 viral bulk export.
 
-**Not fetched, and not in the deposit: the EBV CLASH arm (R2).** Rebuilding it needs the
-six GSE147228 SRA runs (22 GB), an `sra-tools` + `cutadapt` + `bowtie2` environment, a
-820 MB index (~1 h) and ~6 h of alignment and chimera calling, followed by ~12 h of
-TargetScanCnn at 56 workers for the SNU719 scan. The pipeline is committed
-(`src/viral/ebv_clash/`, README §3i) and `check_expected.py` pins the resulting twin-AUC
-rows, but its FROC CSVs are deliberately left out of that script's presence list, so the
-check still passes for anyone reproducing only the documented chain.
+**Deposited separately, not rebuilt: the EBV CLASH arm (R2).** Rebuilding it from the
+reads needs the six GSE147228 SRA runs (22 GB), an `sra-tools` + `cutadapt` + `bowtie2`
+environment, an 820 MB index (~1 h) and ~6 h of alignment and chimera calling, followed by
+~12 h of TargetScanCnn at 56 workers for the SNU719 scan. `fetch_data.sh` does none of
+that. Instead the pipeline's outputs are deposited in two archives, so R2 can be checked
+without it:
+
+Zenodo record [10.5281/zenodo.25240227](https://doi.org/10.5281/zenodo.25240227),
+CC-BY-4.0. Both expand to `data/` under the repository root.
+
+| archive | download | on disk | sha256 | holds | covers |
+| --- | ---: | ---: | --- | --- | --- |
+| `mreseeker_viral_ebv_v2.tar.gz` | 33 MB | 172 MB | `d79c6d30…fba95c2` | the called sites per cell line, the six twin sets, the twin prediction caches | the twin-AUC half of R2 |
+| `mreseeker_viral_ebv_scan_v2.tar.gz` | 458 MB | 894 MB | `393e08b1…7c6b4c11` | both scan spaces and all four score arrays per arm | the free-response half |
+
+The first is fetched whenever an EBV twin set is missing. The second is opt-in
+(`MRESEEKER_VIRAL_EBV_SCAN=1`), because it is large and only needed to re-derive the FROC
+tables rather than read them. Set `MRESEEKER_VIRAL_EBV_DEPOSIT` or
+`MRESEEKER_VIRAL_EBV_SCAN_DEPOSIT` to a local copy to skip either download. The pipeline
+itself is committed (`src/viral/ebv_clash/`, README §3i) for anyone who wants to rebuild
+the sites from the reads rather than trust the deposit.
+
+Every number quoted in R2 also sits in a tracked CSV — `viral_froc_{,curve_,ladder_}ebv_*`
+and `viral_evaluation.csv` — so the tables can be rebuilt and audited with no download at
+all. `check_expected.py` pins the twin-AUC rows; the EBV FROC CSVs stay out of that
+script's presence list so the check still passes for anyone who fetched only the first
+archive.
 
 **In the repository.** `cnn_checkpoints/mreseeker.pt`, `src/viral/train_seeds.txt`
 (1 001 training seeds), `data/mirbase_mature_hg38.tsv`, and the regression pins in

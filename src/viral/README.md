@@ -17,7 +17,7 @@ existing files.
 | microT-CNN suppl. table | Europe PMC `PMC11685103` | `supplementaryFiles` zip | the 2 789 published sites |
 | KSHV qCLASH `.hyb` ×9 | GEO **GSE101978** | NCBI FTP, ~241 MB | hybrid arm + both controls |
 | Ungerleider suppl. | Europe PMC `PMC8130916` | `supplementaryFiles` zip (`ppat.1009217.s015.xlsx`) | gene-level arm |
-| EBV CLASH reads ×6 | SRA, under GEO **GSE147228** | **not fetched** by `fetch_data.sh`: 22 GB, and the arm it feeds needs ~7 h of pipeline (§3i) | the EBV window-level arm + its host control |
+| EBV CLASH reads ×6 | SRA, under GEO **GSE147228** | **not fetched** by `fetch_data.sh`: 22 GB, and the arm it feeds needs ~7 h of pipeline (§3i). Its outputs are deposited instead (§3i) | the EBV window-level arm + its host control |
 | data deposit | Zenodo [10.5281/zenodo.25053508](https://doi.org/10.5281/zenodo.25053508) | download, 78 MB, sha256-verified before unpacking; `MRESEEKER_VIRAL_DEPOSIT` for a local copy | the re-centred miRBench splits and the TarBase crawl output, neither of which is publicly fetchable, plus the derived site sets and prediction caches — see `deposit_manifest.txt` |
 
 **Why Europe PMC.** Both workbooks are open access (CC BY), but PMC serves them behind a
@@ -404,10 +404,15 @@ expected and is not a failure — they report every hybrid, we keep only mRNA ta
 re-anchor in v47, and the comparison is at gene level because their mRNA column is a
 symbol. `validate_pairs.py` reproduces the table.
 
-**Not reproducible from `fetch_data.sh`.** This arm needs 22 GB of SRA, an `sra-tools` +
-`cutadapt` + `bowtie2` environment, a 820 MB index (~1 h to build) and ~6 h of alignment
-and calling. The site sets are not in the Zenodo deposit for the same reason. Everything
-downstream of the `.tsv` files runs from the committed scripts unchanged.
+**The reads are not fetched; the outputs are deposited.** Rebuilding this arm from the
+reads needs 22 GB of SRA, an `sra-tools` + `cutadapt` + `bowtie2` environment, an 820 MB
+index (~1 h to build) and ~6 h of alignment and calling, so `fetch_data.sh` does not do it.
+It instead fetches, from Zenodo 10.5281/zenodo.25240227,
+`mreseeker_viral_ebv_v2.tar.gz` (33 MB -> 172 MB: the site sets, the six
+twin sets and the twin prediction caches) whenever an EBV twin set is missing, and
+`mreseeker_viral_ebv_scan_v2.tar.gz` (458 MB -> 894 MB: both scan spaces and every score
+array) when `MRESEEKER_VIRAL_EBV_SCAN=1`. Everything downstream of the `.tsv` files runs
+from the committed scripts unchanged, whichever way the `.tsv` files arrived.
 
 
 ## 4. Scripts

@@ -169,6 +169,90 @@ MSG
   tar -xzf "$TAR" -C "$ROOT"
 fi
 
+# --- the EBV CLASH deposit (R2) ------------------------------------------------
+# The EBV arm starts from raw CLASH reads (SRA, 22 GB over six runs) because GEO's
+# processed files for GSE147228 carry no coordinates. This script does NOT fetch or
+# reprocess those reads: that needs bowtie2, an 820 MB combined index and ~6 h of
+# alignment, none of which the pinned environments provide. Instead the two outputs of
+# that pipeline are deposited, so R2 can be verified without it:
+#
+#   mreseeker_viral_ebv_v2.tar.gz       33 MB -> 172 MB
+#       data/viral/ebv_clash/*.tsv            the called sites, per cell line
+#       data/viral/ebv_*_{positives,meta,twin,twin_strata}.tsv   the six twin sets
+#       data/viral/pred_*_ebv_*.npy           the twin prediction caches
+#     Enough for the twin-AUC half of R2 (eval_viral.py), and to rebuild the twin sets
+#     with build_windows.py / make_negatives.py.
+#
+#   mreseeker_viral_ebv_scan_v2.tar.gz  458 MB -> 894 MB
+#       data/viral/froc/ebv_{akata,snu719}_min2_utr3/   scan spaces and score arrays
+#     Only for the free-response half. Opt in with MRESEEKER_VIRAL_EBV_SCAN=1. Without
+#     it, re-deriving those scores costs ~12 h for TargetScanCnn alone (see section 6
+#     of src/viral/README.md on --workers).
+#
+# To regenerate the sites rather than download them, see src/viral/ebv_clash/ and the
+# build order in section 5 of src/viral/README.md. Both archives are at Zenodo
+# 10.5281/zenodo.25240227 (CC-BY-4.0); set MRESEEKER_VIRAL_EBV_DEPOSIT (and
+# MRESEEKER_VIRAL_EBV_SCAN_DEPOSIT) to local copies to skip the downloads.
+EBV_DOI="10.5281/zenodo.25240227"
+EBV_URL="https://zenodo.org/records/25240227/files/mreseeker_viral_ebv_v2.tar.gz"
+EBV_SHA="d79c6d30c589ca1c0182ea76dabac310405907df7ed25b66d640f9321fba95c2"
+EBV_SCAN_URL="https://zenodo.org/records/25240227/files/mreseeker_viral_ebv_scan_v2.tar.gz"
+EBV_SCAN_SHA="393e08b1862a5b2573bbe504d41aa9e9fbde07b8037e92a0090340037c6b4c11"
+
+# $1 label, $2 url, $3 expected sha256, $4 local override (may be empty), $5 default path
+get_deposit() {
+  local label="$1" url="$2" want="$3" tar="${4:-$5}" got
+  if [[ ! -s "$tar" ]]; then
+    echo "-> $label deposit ($EBV_DOI)"
+    mkdir -p "$(dirname "$tar")"
+    if ! curl -fL --retry 3 --retry-delay 2 --progress-bar -o "$tar.part" "$url?download=1"; then
+      rm -f "$tar.part"
+      echo "ERROR: could not download the $label deposit from $url" >&2
+      exit 1
+    fi
+    mv "$tar.part" "$tar"
+  fi
+  got=$(sha256sum "$tar" | cut -d' ' -f1)
+  if [[ "$got" != "$want" ]]; then
+    echo "ERROR: $label deposit checksum mismatch for $tar" >&2
+    echo "  expected $want" >&2
+    echo "  got      $got" >&2
+    echo "Delete it and re-run, or check the Zenodo record for a newer version." >&2
+    exit 1
+  fi
+  echo "   $label sha256 OK; unpacking into $ROOT/data/"
+  tar -xzf "$tar" -C "$ROOT"
+}
+
+need_ebv=0
+for f in data/viral/ebv_clash/snu719_sites_min2.tsv data/viral/ebv_snu719_min2_twin.tsv \
+         data/viral/ebv_akata_min2_twin.tsv data/viral/ebv_snu719host_twin.tsv; do
+  [[ -s "$ROOT/$f" ]] || need_ebv=1
+done
+if [[ "$need_ebv" == 1 ]]; then
+  get_deposit "EBV CLASH" "$EBV_URL" "$EBV_SHA" \
+    "${MRESEEKER_VIRAL_EBV_DEPOSIT:-}" "$ROOT/data/viral/mreseeker_viral_ebv_v2.tar.gz"
+else
+  echo "   have the EBV CLASH site and twin sets"
+fi
+
+if [[ "${MRESEEKER_VIRAL_EBV_SCAN:-0}" == 1 ]]; then
+  need_scan=0
+  for f in data/viral/froc/ebv_snu719_min2_utr3/scores_MRESeeker.npy \
+           data/viral/froc/ebv_akata_min2_utr3/scores_MRESeeker.npy; do
+    [[ -s "$ROOT/$f" ]] || need_scan=1
+  done
+  if [[ "$need_scan" == 1 ]]; then
+    get_deposit "EBV scan" "$EBV_SCAN_URL" "$EBV_SCAN_SHA" \
+      "${MRESEEKER_VIRAL_EBV_SCAN_DEPOSIT:-}" \
+      "$ROOT/data/viral/mreseeker_viral_ebv_scan_v2.tar.gz"
+  else
+    echo "   have the EBV scan spaces and score arrays"
+  fi
+else
+  echo "   skipping the EBV scan deposit (458 MB); set MRESEEKER_VIRAL_EBV_SCAN=1 for it"
+fi
+
 # --- TarBase v9 bulk export (cross-check, not the source) ---------------------
 # The TarBase arm is built by src/viral/fetch_tarbase_viral.py, a two-step crawl of the
 # API: interactions, then the experimental setups behind each pair. The bulk export below
