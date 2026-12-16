@@ -92,6 +92,18 @@ TABLES = [
 ]
 
 
+def _read(path, sep: str = ","):
+    """Read a results table without losing the last bits of its floats.
+
+    pandas's default C parser is not round-trip exact: it can land a ULP or two off the
+    decimal in the file, differently for a .csv and for the .tsv written back from it.
+    That is what made these snapshots near-copies rather than copies -- the drift was
+    ~3e-11, far under the 1e-6 tolerance, so it never failed anything, but a reference
+    file that does not equal what it is a reference for is a trap for the next reader.
+    """
+    return pd.read_csv(path, sep=sep, float_precision="round_trip")
+
+
 def _cell(text: str) -> float | None:
     """First number in a markdown cell, or None if it holds no number.
 
@@ -215,7 +227,7 @@ def check_reported(tol: float) -> int:
         if not ep.exists():
             print(f"no expected/{ep.name} yet (run with --update)")
             continue
-        got, exp = pd.read_csv(f), pd.read_csv(ep, sep="\t")
+        got, exp = _read(f), _read(ep, sep="\t")
         if list(got.columns) != list(exp.columns):
             print(f"COLS   {name}: expected {list(exp.columns)} got {list(got.columns)}")
             fails += 1
@@ -287,8 +299,8 @@ def main() -> int:
                 continue
             f = ROOT / "results" / name
             if f.exists() and f.stat().st_size:
-                pd.read_csv(f).to_csv(EXP / name.replace(".csv", ".tsv"),
-                                      sep="\t", index=False)
+                _read(f).to_csv(EXP / name.replace(".csv", ".tsv"),
+                                sep="\t", index=False)
                 n += 1
         print(f"updated {n} files in {EXP}")
         print("note: the published tables are NOT snapshotted -- "
