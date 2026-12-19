@@ -347,7 +347,7 @@ fi
 
 
 # --- TargetScan 7 context++ release files --------------------------------------
-# For the `TargetScan7ctx_Custom` free-response competitor (src/viral/targetscan_custom.py):
+# For the `TargetScan7ctx` free-response competitor (src/viral/targetscan_context.py):
 # TargetScan's own Perl, run unmodified. Two archives from targetscan.org, pinned by
 # sha256 because targetscan.org serves its *HTML* behind an Anubis proof-of-work wall --
 # the data_download page cannot be scraped for the current link, and these two static
@@ -370,7 +370,7 @@ mkdir -p "$TS"
     6e23c72a920f2a58ecf783fe33a6929bc16bbeb5359b020505c0fc95019bd749 "site-finder script"
   ts_get "https://www.targetscan.org/vert_80/vert_80_data_download/TargetScan7_context_scores.zip" \
     bc79560d5ee389672beffb5332bfc52695c63f6c846c7574bdf21d5b9c95118e "context++ scripts and parameters"
-  # Flatten both archives into $TS: targetscan_custom.py copies the five files it needs
+  # Flatten both archives into $TS: targetscan_context.py copies the five files it needs
   # from there into the arm's work directory, so the layout below is the contract.
   unzip -qo "$TS/targetscan_70.zip" -d "$TS"
   unzip -qoj "$TS/TargetScan7_context_scores.zip" \

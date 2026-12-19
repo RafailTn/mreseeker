@@ -14,7 +14,7 @@ existing files.
 | miRBase v22.1 `mature.fa` | `mirbase.org` | download; asserted ≥60 EBV/KSHV entries | miRNA sequences; the viral name list |
 | GRCh38 primary assembly + `.fai` | local | **asserted**, not downloaded (3 GB); `MRESEEKER_HG38` | cutting 50-nt windows |
 | GENCODE v47 GTF | local | **asserted**; `GENCODE_GTF` | transcript↔genome liftover, regions, 3'UTRs |
-| TargetScan 7 scripts + parameters | `targetscan.org` Release 8.0 download paths | download ×2, pinned by sha256; asserted 16 384 seed regions | the `TargetScan7ctx_Custom` competitor (§3j) |
+| TargetScan 7 scripts + parameters | `targetscan.org` Release 8.0 download paths | download ×2, pinned by sha256; asserted 16 384 seed regions | the `TargetScan7ctx` competitor (§3j) |
 | TargetScan 84-species 3'UTR alignment + BL/PCT scripts | `targetscan.org` Release 8.0 download paths | download ×2, pinned by sha256; asserted 84 species and 10 bin trees; **opt-in, 7.3 GB** | the `TargetScanS_Custom` competitor (§3k) |
 | microT-CNN suppl. table | Europe PMC `PMC11685103` | `supplementaryFiles` zip | the 2 789 published sites |
 | KSHV qCLASH `.hyb` ×9 | GEO **GSE101978** | NCBI FTP, ~241 MB | hybrid arm + both controls |
@@ -416,17 +416,18 @@ twin sets and the twin prediction caches) whenever an EBV twin set is missing, a
 array) when `MRESEEKER_VIRAL_EBV_SCAN=1`. Everything downstream of the `.tsv` files runs
 from the committed scripts unchanged, whichever way the `.tsv` files arrived.
 
-### 3j. TargetScan 7 context++ on a custom miRNA → `scores_TargetScan7ctx_Custom.npy`
+### 3j. TargetScan 7 context++ on a custom miRNA → `scores_TargetScan7ctx.npy`
 
-`targetscan_custom.py`, run in `dependencies/targetscan` (perl 5.32 + ViennaRNA 2.6.4).
+`targetscan_context.py`, run in `dependencies/targetscan` (perl 5.32 + ViennaRNA 2.6.4).
 This is the **other** TargetScan: the panel already carries `TargetScanCnn_McGeary2019`,
 the 2019 biochemical CNN scored on 50-nt windows through miRBench, and this is the classic
 TargetScan 7 seed-match + context++ pipeline (Agarwal et al. 2015), run from TargetScan's
 own distributed Perl on a miRNA it has never annotated. Both are reported, as two
 predictors.
 
-**The `_Custom` suffix means "on a custom, unannotated miRNA", not the web page called
-"TargetScan Custom".** That page is a different and older thing — headed "TargetScanHuman
+**This is not the web page called "TargetScan Custom"**, which is §3k's
+`TargetScanS_Custom` — the suffix this predictor used to carry was dropped for exactly that
+reason. That page is a different and older thing — headed "TargetScanHuman
 5.2 Custom", running TargetScanS (Lewis et al. 2005), taking only nucleotides 2-8 and
 reporting *conserved* sites only, with no context++ score. Running context++ on a novel
 miRNA is instead what TargetScan's FAQ tells you to do yourself: "you can download the
@@ -438,9 +439,9 @@ reproduction of any web tool's output.
 TargetScan's own Perl is run unmodified, in three stages:
 
 ```
-targetscan_custom.py prepare --arm utr3   # TargetScan's five input files, from the scan space
-targetscan_custom.py run     --arm utr3   # targetscan_70.pl -> count_8mers -> context_scores.pl
-targetscan_custom.py project --arm utr3   # scored sites -> this arm's score vector
+targetscan_context.py prepare --arm utr3   # TargetScan's five input files, from the scan space
+targetscan_context.py run     --arm utr3   # targetscan_70.pl -> count_8mers -> context_scores.pl
+targetscan_context.py project --arm utr3   # scored sites -> this arm's score vector
 ```
 
 `froc_scan.py score` then picks it up with no change, because it discovers predictors by
@@ -531,7 +532,7 @@ TargetScanS (Lewis et al. 2005). It computes no context++ score.
 
 So §3j and §3k are not two framings of one thing; they answer different questions:
 
-| | §3j `TargetScan7ctx_Custom` | §3k `TargetScanS_Custom` |
+| | §3j `TargetScan7ctx` | §3k `TargetScanS_Custom` |
 | --- | --- | --- |
 | Question | what does TargetScan's *current method* say about this viral miRNA? | what does a virologist actually *get from the website*? |
 | Algorithm | TargetScan 7 seed match + context++ (Agarwal 2015) | TargetScanS (Lewis 2005) + branch-length conservation |
@@ -666,7 +667,7 @@ Window attribution is §3j's rule, unchanged.
 | `restratify_v47.py` | recompute `gene_location` from the v47 GTF (`--dry-run` to preview) | rewrites a `*_meta.tsv`, backup `.preV47` |
 | `froc_scan.py` | scan whole 3'UTRs/transcripts; free-response recall at a matched false-call budget | `results/viral_froc_*.csv` |
 | `targetscan_conserved.py` | TargetScan Custom, the conserved-site tool, as a free-response competitor (§3k): filters the 84-species alignment, runs BL_bins/targetscan_70/BL_PCT, projects conserved human sites onto the scan grid | `froc/<arm>/scores_TargetScanS_Custom.npy` |
-| `targetscan_custom.py` | TargetScan 7 context++ on a custom miRNA, as a free-response competitor (§3j): prepares TargetScan's inputs, runs its Perl, projects the scored sites onto the scan grid | `froc/<arm>/scores_TargetScan7ctx_Custom.npy` |
+| `targetscan_context.py` | TargetScan 7 context++ on a custom miRNA, as a free-response competitor (§3j): prepares TargetScan's inputs, runs its Perl, projects the scored sites onto the scan grid | `froc/<arm>/scores_TargetScan7ctx.npy` |
 | `froc_yield.py`, `panel_froc_yield.py` | predicted sites per miRNA at every operating point of the published curve; its figure | `results/viral_froc_yield_*.csv` |
 | `finetune.py` | frozen-backbone probes (§3h): headroom on KSHV, KSHV→EBV transfer, label-free embedding summaries | `results/viral_probe.csv`, `data/viral/{emb,logit}_*.npy` |
 | `panel_viral.py` | figure | `results/figures/panel_viral.*` |
@@ -797,9 +798,9 @@ $MB src/viral/froc_scan.py predict \
       TargetScanCnn_McGeary2019 --arm utr3
 # TargetScan 7 context++ (§3j). Its own three stages, in its own environment; `run` is
 # ~25 min on KSHV, almost all of it RNAplfold over the 1 640 transcript 3'UTRs.
-$PX src/viral/targetscan_custom.py prepare --arm utr3
-$PX src/viral/targetscan_custom.py run     --arm utr3
-$PX src/viral/targetscan_custom.py project --arm utr3
+$PX src/viral/targetscan_context.py prepare --arm utr3
+$PX src/viral/targetscan_context.py run     --arm utr3
+$PX src/viral/targetscan_context.py project --arm utr3
 $PX src/viral/froc_scan.py score   --arm utr3
 $PX src/viral/froc_scan.py ladder  --arm utr3
 $PX src/viral/froc_scan.py subsets --arm utr3
@@ -821,7 +822,7 @@ done
 # the tables; ladder and subsets decline Akata on their own (109 positives < the 500 rung).
 for ds in ebv_akata_min2 ebv_snu719_min2; do
   for cmd in prepare run project; do
-    $PX src/viral/targetscan_custom.py $cmd --arm utr3 --dataset $ds
+    $PX src/viral/targetscan_context.py $cmd --arm utr3 --dataset $ds
   done
   for cmd in score ladder subsets; do
     $PX src/viral/froc_scan.py $cmd --arm utr3 --dataset $ds

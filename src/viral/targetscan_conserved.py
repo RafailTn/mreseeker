@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """TargetScan Custom (TargetScanS, conserved sites) as a free-response competitor.
 
-What this is, and why it is not `TargetScan7ctx_Custom`
+What this is, and why it is not `TargetScan7ctx`
 -------------------------------------------------------
 This arm is the tool that targetscan.org actually serves under the name "TargetScan
 Custom": the page headed "TargetScanHuman 5.2 Custom", which takes nucleotides 2-8 of a
 novel small RNA and reports *conserved* 8mer and 7mer sites, citing TargetScanS (Lewis et
 al. 2005). It computes no context++ score. It is therefore a different predictor from
-`TargetScan7ctx_Custom` (src/viral/README.md 3j), which is the current TargetScan 7
+`TargetScan7ctx` (src/viral/README.md 3j), which is the current TargetScan 7
 seed-match + context++ method run on a custom miRNA -- the route TargetScan's own FAQ
 directs you to for a novel miRNA. Both are reported, because they answer different
 questions:
@@ -88,7 +88,7 @@ sys.path.insert(0, str(_HERE))
 import cachekey                                            # noqa: E402
 import froc_scan as F                                      # noqa: E402
 from genome import Fasta                                   # noqa: E402
-from targetscan_custom import (NO_SITE, keyed_candidates,   # noqa: E402
+from targetscan_context import (NO_SITE, keyed_candidates,   # noqa: E402
                                utr3_sequence, utr_map)
 from transcripts import Transcripts                        # noqa: E402
 

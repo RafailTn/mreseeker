@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""TargetScan 7 context++ ("TargetScan Custom") as a free-response competitor.
+"""TargetScan 7 context++ on a custom miRNA, as a free-response competitor.
 
-    python3 src/viral/targetscan_custom.py prepare --arm utr3
-    python3 src/viral/targetscan_custom.py run     --arm utr3
-    python3 src/viral/targetscan_custom.py project --arm utr3
+    python3 src/viral/targetscan_context.py prepare --arm utr3
+    python3 src/viral/targetscan_context.py run     --arm utr3
+    python3 src/viral/targetscan_context.py project --arm utr3
 
 Then the existing machinery picks it up unchanged, because `froc_scan.py score`
 discovers predictors by globbing `scores_*.npy`:
@@ -17,18 +17,19 @@ The panel already carries `TargetScanCnn_McGeary2019`: the 2019 biochemical CNN,
 through miRBench on 50-nt windows. This is the *other* TargetScan — the classic
 TargetScan 7 seed-match + context++ pipeline (Agarwal et al. 2015), run from TargetScan's
 own distributed Perl on a miRNA it has never annotated. The two are different models and
-are reported as two predictors; `TargetScan7ctx_Custom` is this one.
+are reported as two predictors; `TargetScan7ctx` is this one.
 
-The `_Custom` suffix means "run on a custom, unannotated miRNA" — it does **not** mean
-the web page targetscan.org labels "TargetScan Custom". That page is a different and much
-older thing: it is headed "TargetScanHuman 5.2 Custom", it runs TargetScanS (Lewis et al.
-2005), it takes only nucleotides 2-8 of the small RNA, and it reports *conserved* sites
-only, with no context++ score at all. Scoring a novel miRNA with context++ is instead what
-TargetScan's own FAQ directs you to do by hand: "If you'd like to see all sites for a novel
-miRNA not included in our database, you can download the TargetScan code ... and run the
-TargetScan algorithm on any set of seed regions you want", and the same download pages ship
-the context-score scripts. That is exactly the route taken here. So this is the current
-TargetScan method applied to a viral miRNA, not a reproduction of a web tool's output.
+This predictor is **not** the web page targetscan.org labels "TargetScan Custom"; that
+tool is `TargetScanS_Custom`, a separate arm (see `targetscan_conserved.py`). It is a
+different and much older thing: it is headed "TargetScanHuman 5.2 Custom", it runs
+TargetScanS (Lewis et al. 2005), it takes only nucleotides 2-8 of the small RNA, and it
+reports *conserved* sites only, with no context++ score at all. Scoring a novel miRNA with
+context++ is instead what TargetScan's own FAQ directs you to do by hand: "If you'd like
+to see all sites for a novel miRNA not included in our database, you can download the
+TargetScan code ... and run the TargetScan algorithm on any set of seed regions you want",
+and the same download pages ship the context-score scripts. That is exactly the route
+taken here. So this is the current TargetScan method applied to a viral miRNA, not a
+reproduction of a web tool's output.
 
 Why only the free-response arm
 ------------------------------
@@ -140,7 +141,7 @@ import froc_scan as F                                      # noqa: E402
 from genome import Fasta, revcomp                          # noqa: E402
 from transcripts import Transcripts                        # noqa: E402
 
-NAME = "TargetScan7ctx_Custom"
+NAME = "TargetScan7ctx"
 SPECIES = "9606"
 # Far below any real -context++ (context++ spans roughly [-1.5, 0.3], so the stored score
 # spans roughly [-0.3, 1.5]). Finite on purpose: see the module docstring.

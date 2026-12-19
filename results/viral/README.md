@@ -891,7 +891,7 @@ $MB src/viral/froc_scan.py predict TargetScanCnn_McGeary2019 --arm utr3
 # It drives TargetScan's own Perl in dependencies/targetscan; run is ~25 min, mostly RNAplfold.
 for cmd in prepare run project; do
   pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 \
-        src/viral/targetscan_custom.py $cmd --arm utr3
+        src/viral/targetscan_context.py $cmd --arm utr3
 done
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/froc_scan.py score   --arm utr3
 pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 src/viral/froc_scan.py ladder  --arm utr3
@@ -917,7 +917,7 @@ done
 for ds in ebv_akata_min2 ebv_snu719_min2; do
   for cmd in prepare run project; do
     pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 \
-          src/viral/targetscan_custom.py $cmd --arm utr3 --dataset $ds
+          src/viral/targetscan_context.py $cmd --arm utr3 --dataset $ds
   done
   for cmd in score ladder subsets; do
     pixi run --frozen --manifest-path dependencies/cnn/pixi.toml python3 \
