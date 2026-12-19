@@ -14,6 +14,7 @@ existing files.
 | miRBase v22.1 `mature.fa` | `mirbase.org` | download; asserted ≥60 EBV/KSHV entries | miRNA sequences; the viral name list |
 | GRCh38 primary assembly + `.fai` | local | **asserted**, not downloaded (3 GB); `MRESEEKER_HG38` | cutting 50-nt windows |
 | GENCODE v47 GTF | local | **asserted**; `GENCODE_GTF` | transcript↔genome liftover, regions, 3'UTRs |
+| TargetScan 7 scripts + parameters | `targetscan.org` Release 8.0 download paths | download ×2, pinned by sha256; asserted 16 384 seed regions | the `TargetScan7ctx_Custom` competitor (§3j) |
 | microT-CNN suppl. table | Europe PMC `PMC11685103` | `supplementaryFiles` zip | the 2 789 published sites |
 | KSHV qCLASH `.hyb` ×9 | GEO **GSE101978** | NCBI FTP, ~241 MB | hybrid arm + both controls |
 | Ungerleider suppl. | Europe PMC `PMC8130916` | `supplementaryFiles` zip (`ppat.1009217.s015.xlsx`) | gene-level arm |
@@ -414,13 +415,108 @@ twin sets and the twin prediction caches) whenever an EBV twin set is missing, a
 array) when `MRESEEKER_VIRAL_EBV_SCAN=1`. Everything downstream of the `.tsv` files runs
 from the committed scripts unchanged, whichever way the `.tsv` files arrived.
 
+### 3j. TargetScan 7 context++ ("TargetScan Custom") → `scores_TargetScan7ctx_Custom.npy`
+
+`targetscan_custom.py`, run in `dependencies/targetscan` (perl 5.32 + ViennaRNA 2.6.4).
+This is the **other** TargetScan: the panel already carries `TargetScanCnn_McGeary2019`,
+the 2019 biochemical CNN scored on 50-nt windows through miRBench, and this is the classic
+TargetScan 7 seed-match + context++ pipeline that targetscan.org runs on a miRNA it does
+not know — what someone studying a BART or K12 miRNA would actually use. Both are
+reported, as two predictors.
+
+TargetScan's own Perl is run unmodified, in three stages:
+
+```
+targetscan_custom.py prepare --arm utr3   # TargetScan's five input files, from the scan space
+targetscan_custom.py run     --arm utr3   # targetscan_70.pl -> count_8mers -> context_scores.pl
+targetscan_custom.py project --arm utr3   # scored sites -> this arm's score vector
+```
+
+`froc_scan.py score` then picks it up with no change, because it discovers predictors by
+globbing `scores_*.npy`.
+
+**It is in the free-response arm only, and that is arithmetic rather than taste.**
+TargetScan emits a row only where there is a 7mer-A1, 7mer-m8 or 8mer. Measured on the
+shipped twin sets with `sites.py`, the pairs where *both* arms carry such a site are 5 of
+10 877 (`kshv_hyb_min2`) and 17 of 37 571 (`ebv_snu719_min2`) — 0.05% either way. Every
+other pair is settled by seed presence alone, so with "no site" scored as worst the twin
+AUC is pinned to `0.5 + (pos_only − neg_only)/2` = **0.565** and **0.564**, against the
+Seed6mer baseline's 0.576. A twin number here would restate seed presence, not measure
+context++, so none is produced. Restricting to seed-bearing positives does not rescue it:
+that hands TargetScan a near-1.0 for free, because the twin is unscoreable in ~96% of
+those pairs. Both directions are degenerate; free response is not.
+
+In free response the same limitation is a **measured ceiling** instead. TargetScan cannot
+call a window it emits no row for, so its recall is capped by the share of observed sites
+carrying a canonical seed — 13.5% of `kshv_hyb_min2` positives overall, 17.3% within the
+3'UTR stratum — at *every* threshold, and the scan confirms it: on `utr3` it saturates at
+462 of 2 567 sites (18.0%) and cannot spend a budget past ~8 200 false calls. The small
+excess over 17.3% is expected, since a window is called when a scored site falls anywhere
+inside it, not only at the MRE. It holds on all three scans, and the ceiling moves with the
+seed-bearing fraction rather than sitting at a fixed value, which is the test that it is
+structural:
+
+| scan | 3'UTR positives with a 7mer+ site | saturates at | budget it cannot spend past |
+| --- | ---: | ---: | ---: |
+| `kshv_hyb_min2` | 17.3% | 462 / 2 567 = 18.0% | ~8 200 false calls |
+| `ebv_snu719_min2` | 17.0% | 2 183 / 12 640 = 17.3% | ~69 000 |
+| `ebv_akata_min2` | 42.7% | 47 / 109 = 43.1% | ~580 |
+
+Decisions the numbers depend on:
+
+- **Per transcript, then max to the gene.** The scan space is a per-gene genomic *union*
+  of 3'UTR intervals (§3f), which is no single transcript and so has no UTR length, no
+  distance-to-end and no matching ORF — three things context++ reads. TargetScan is
+  therefore run on each real transcript that contributed intervals (1 640 UTRs over 1 260
+  genes on KSHV; 7 272 over 4 866 on SNU719; 88 over 82 on Akata) and a genomic position takes the maximum over
+  the transcripts covering it, which is the rule the arm already applies to positives.
+- **PCT is `NA`, which the script reads as a zero contribution.** The upstream
+  `targetscan_70_BL_PCT.pl` needs multi-species alignments and branch lengths. For a
+  virally encoded miRNA there is nothing to conserve — no other species carries
+  ebv-miR-BART7 — so PCT is undefined, not merely unavailable, and 0 is its correct value.
+  The BL_PCT file is synthesised from the site-finder output with `Pct = NA`, which
+  `targetscan_70_context_scores.pl` turns into a zero contribution at its line 328.
+  Verified on TargetScan's own sample data: the PCT column is 0 on every row and no other
+  column moves except the totals it feeds.
+- **AIR = 1, so weighted context++ equals context++.** The scan space is a per-gene union,
+  i.e. one effective isoform, so the affected-isoform ratio is 1 by construction. The AIRs
+  file is written here rather than TargetScan's being reused (whose UTRs are all absent
+  from this analysis, which would make the operative value implicit behind 100% warnings);
+  `project` asserts the consequence.
+- **Score orientation and the no-site sentinel.** Context++ is a repression score, so the
+  stored score is `−context++`. A window TargetScan emits no site for gets a finite
+  sentinel far below every real score, **not** NaN: NaN is `valid.npy`'s meaning ("could
+  not be scored at all"), and reusing it would drop 86% of the scan from the denominator
+  and flatter the false-call count. These are valid windows TargetScan declines to call,
+  which is the fact being measured.
+- **Accessibility is asserted, not assumed.** If `RNAplfold` cannot be run the context++
+  script sets every SA contribution to 0 and carries on — a different model from the one
+  targetscan.org serves, reached without an error. `run` therefore checks both the
+  `_lunp` files and the SA column and refuses the output otherwise. This fired for real
+  during development: UTR ids were first written as `<gene>|<transcript>`, the script
+  interpolates that id into an unquoted shell command, and the `|` was read as a pipe, so
+  RNAplfold never ran. Ids are now asserted alphanumeric, and the versionless ENST serves
+  alone with `utr_index.tsv` carrying the gene mapping.
+
+**Window attribution matches `froc_scan.index_arm`, including its asymmetry.** A site
+spanning `[a, b)` is attributed to window centres `b − 25 < p < a + 25` — the window must
+*contain* the site — because that is the rule `index_arm` applies to positives. Note this
+is not the overlap rule that function's own comment derives (`a − 25 < p < b + 25`), and
+it is ~2.5 windows per positive rather than the "~8" `froc_scan.py`'s module docstring
+states; in the `utr3` arm it is also why 6 of 2 573 positives map to no row at all and are
+dropped from the denominator (P = 2 567). The convention is matched rather than corrected,
+so that predicted calls and observed hits stay commensurable. It applies to every
+predictor in the arm equally and no number here depends on which rule is chosen, but it
+should be reconciled: see `results/viral/README.md`.
+
+
 
 ## 4. Scripts
 
 | script | role | output |
 | --- | --- | --- |
 | `fetch_data.sh` | inputs; fetches and verifies the data deposit | `data/viral/ref/`, `data/viral/hyb/`, `data/mirbench_orig/` |
-| `deposit_manifest.txt` | what the Zenodo deposit contains, by tier (not a script) | — |
+| `deposit_manifest.txt` | what **both** Zenodo deposits contain, file by file and by tier (not a script) | — |
 | `tarbase_api.py`, `fetch_tarbase_viral.py` | cached TarBase REST crawl | `tarbase_viral_sites.tsv` |
 | `microt_sites.py` | microT-CNN's published sites | `microt_sites.tsv` |
 | `hyb_sites.py` | `.hyb` → site schema; read support; re-anchoring; knockout check | `kshv_hyb_sites*.tsv`, `hosthyb_sites.tsv` |
@@ -444,6 +540,8 @@ from the committed scripts unchanged, whichever way the `.tsv` files arrived.
 | `coordinate_space.py` | are TarBase's coordinates genomic, or transcript offsets written as genomic? (`--test`) | printed |
 | `restratify_v47.py` | recompute `gene_location` from the v47 GTF (`--dry-run` to preview) | rewrites a `*_meta.tsv`, backup `.preV47` |
 | `froc_scan.py` | scan whole 3'UTRs/transcripts; free-response recall at a matched false-call budget | `results/viral_froc_*.csv` |
+| `targetscan_custom.py` | TargetScan 7 context++ ("TargetScan Custom") as a free-response competitor (§3j): prepares TargetScan's inputs, runs its Perl, projects the scored sites onto the scan grid | `froc/<arm>/scores_TargetScan7ctx_Custom.npy` |
+| `froc_yield.py`, `panel_froc_yield.py` | predicted sites per miRNA at every operating point of the published curve; its figure | `results/viral_froc_yield_*.csv` |
 | `finetune.py` | frozen-backbone probes (§3h): headroom on KSHV, KSHV→EBV transfer, label-free embedding summaries | `results/viral_probe.csv`, `data/viral/{emb,logit}_*.npy` |
 | `panel_viral.py` | figure | `results/figures/panel_viral.*` |
 | `check_expected.py` | regression test: the eight reported CSVs value by value, and the published tables re-derived from them (`--tables-only` for that check alone) | `OK` / `FAIL` |
@@ -466,8 +564,12 @@ only reason `adopt` exists). `--dry-run` reports without writing.
 ## 5. Build order
 
 ```bash
-# The two environments: MRESeeker and every build step under dependencies/cnn,
-# the miRBench competitors under dependencies/mirbench (Python 3.8 + TF 2.13 + torch 1.9).
+# The three environments: MRESeeker and every build step under dependencies/cnn, the
+# miRBench competitors under dependencies/mirbench (Python 3.8 + TF 2.13 + torch 1.9), and
+# TargetScan's own Perl under dependencies/targetscan (perl + ViennaRNA, for §3j). The
+# third exists because mirbench pins ViennaRNA as a *PyPI* dependency, which supplies the
+# RNA Python module and no command-line RNAplfold, and that environment is pinned to
+# reproduce the published competitor arrays and must not be altered to add a binary.
 MB="pixi run --frozen --manifest-path dependencies/mirbench/pixi.toml python3"
 
 bash src/viral/fetch_data.sh
@@ -567,6 +669,11 @@ $PX src/viral/froc_scan.py build   --arm utr3
 $PX src/viral/froc_scan.py predict MRESeeker Seed6mer Random --arm utr3
 $MB src/viral/froc_scan.py predict \
       TargetScanCnn_McGeary2019 --arm utr3
+# TargetScan 7 context++ (§3j). Its own three stages, in its own environment; `run` is
+# ~25 min on KSHV, almost all of it RNAplfold over the 1 640 transcript 3'UTRs.
+$PX src/viral/targetscan_custom.py prepare --arm utr3
+$PX src/viral/targetscan_custom.py run     --arm utr3
+$PX src/viral/targetscan_custom.py project --arm utr3
 $PX src/viral/froc_scan.py score   --arm utr3
 $PX src/viral/froc_scan.py ladder  --arm utr3
 $PX src/viral/froc_scan.py subsets --arm utr3
@@ -579,6 +686,17 @@ for ds in ebv_akata_min2 ebv_snu719_min2; do
   $PX src/viral/froc_scan.py predict MRESeeker Seed6mer Random --arm utr3 --dataset $ds
   $MB src/viral/froc_scan.py predict \
         TargetScanCnn_McGeary2019 --arm utr3 --dataset $ds --workers 56
+  for cmd in score ladder subsets; do
+    $PX src/viral/froc_scan.py $cmd --arm utr3 --dataset $ds
+  done
+done
+# context++ on both EBV cell lines (§3j). ~1 h on SNU719, almost all RNAplfold over its
+# 7 272 transcript 3'UTRs; under a minute on Akata's 88. Re-score so the new column enters
+# the tables; ladder and subsets decline Akata on their own (109 positives < the 500 rung).
+for ds in ebv_akata_min2 ebv_snu719_min2; do
+  for cmd in prepare run project; do
+    $PX src/viral/targetscan_custom.py $cmd --arm utr3 --dataset $ds
+  done
   for cmd in score ladder subsets; do
     $PX src/viral/froc_scan.py $cmd --arm utr3 --dataset $ds
   done

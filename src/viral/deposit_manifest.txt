@@ -117,3 +117,145 @@ data/viral/froc/utr3/scores_Seed6mer.npy
 data/viral/froc/utr3/scores_TargetScanCnn_McGeary2019.npy
 data/viral/froc/utr3/space.npz
 data/viral/froc/utr3/valid.npy
+
+# ---------------------------------------------------------------------------
+# Contents of the EBV data deposit, https://doi.org/10.5281/zenodo.25240227
+#
+# The EBV arms (results/viral/README.md R2, and the six ebv_* sets in
+# src/viral/expected/dataset_shapes.tsv) are deposited separately from the KSHV/microT
+# deposit above, because they were built later. src/viral/fetch_data.sh fetches and
+# verifies both: the first archive whenever the EBV site sets are missing, the second
+# only when MRESEEKER_VIRAL_EBV_SCAN=1. Nothing here is needed for the KSHV arms.
+#
+# Both unpack to data/ under the repository root. Paths below are as unpacked.
+# Each pred_*.npy and each *_twin_strata.tsv travels with a .sha256 sidecar holding the
+# fingerprint of the rows it was computed from (src/viral/cachekey.py); the sidecars are
+# not listed separately. A reader who finds one missing or stale should rebuild rather
+# than adopt -- see "Cached arrays and their fingerprints" in src/viral/README.md.
+#
+# generated 2026-12-16T12:50:01Z
+
+## archive 1 of 2 -- mreseeker_viral_ebv_v2.tar.gz  34260683 bytes
+# sha256 d79c6d30c589ca1c0182ea76dabac310405907df7ed25b66d640f9321fba95c2
+# Fetched automatically; needed by every EBV number in R2's twin-AUC tables.
+
+## tier 2a -- chimera calls reprocessed from GSE147228 raw reads
+# Re-derivable, and deposited because the inputs are not fetched: 22 GB of SRA reads and
+# ~7 h of pipeline over six libraries (src/viral/ebv_clash/process_library.sh, README
+# section 3i). These are the upstream of every EBV number here.
+data/viral/ebv_clash/akata_host.tsv
+data/viral/ebv_clash/akata_host_min2.tsv
+data/viral/ebv_clash/akata_sites.tsv
+data/viral/ebv_clash/akata_sites_min2.tsv
+data/viral/ebv_clash/snu719_host.tsv
+data/viral/ebv_clash/snu719_host_min2.tsv
+data/viral/ebv_clash/snu719_sites.tsv
+data/viral/ebv_clash/snu719_sites_min2.tsv
+
+## tier 2b -- derived site and twin sets (rebuild byte-identically from tier 2a)
+data/viral/ebv_akata_meta.tsv
+data/viral/ebv_akata_min2_meta.tsv
+data/viral/ebv_akata_min2_positives.tsv
+data/viral/ebv_akata_min2_twin.tsv
+data/viral/ebv_akata_min2_twin_strata.tsv
+data/viral/ebv_akata_positives.tsv
+data/viral/ebv_akata_twin.tsv
+data/viral/ebv_akata_twin_strata.tsv
+data/viral/ebv_akatahost_meta.tsv
+data/viral/ebv_akatahost_positives.tsv
+data/viral/ebv_akatahost_twin.tsv
+data/viral/ebv_akatahost_twin_strata.tsv
+data/viral/ebv_snu719_meta.tsv
+data/viral/ebv_snu719_min2_meta.tsv
+data/viral/ebv_snu719_min2_positives.tsv
+data/viral/ebv_snu719_min2_twin.tsv
+data/viral/ebv_snu719_min2_twin_strata.tsv
+data/viral/ebv_snu719_positives.tsv
+data/viral/ebv_snu719_twin.tsv
+data/viral/ebv_snu719_twin_strata.tsv
+data/viral/ebv_snu719host_meta.tsv
+data/viral/ebv_snu719host_positives.tsv
+data/viral/ebv_snu719host_twin.tsv
+data/viral/ebv_snu719host_twin_strata.tsv
+
+## tier 3 -- prediction caches
+data/viral/pred_MRESeeker_ebv_akata_min2_twin.npy
+data/viral/pred_MRESeeker_ebv_akata_twin.npy
+data/viral/pred_MRESeeker_ebv_akatahost_twin.npy
+data/viral/pred_MRESeeker_ebv_snu719_min2_twin.npy
+data/viral/pred_MRESeeker_ebv_snu719_twin.npy
+data/viral/pred_MRESeeker_ebv_snu719host_twin.npy
+data/viral/pred_Random_ebv_akata_min2_twin.npy
+data/viral/pred_Random_ebv_akata_twin.npy
+data/viral/pred_Random_ebv_akatahost_twin.npy
+data/viral/pred_Random_ebv_snu719_min2_twin.npy
+data/viral/pred_Random_ebv_snu719_twin.npy
+data/viral/pred_Random_ebv_snu719host_twin.npy
+data/viral/pred_Seed6mer_ebv_akata_min2_twin.npy
+data/viral/pred_Seed6mer_ebv_akata_twin.npy
+data/viral/pred_Seed6mer_ebv_akatahost_twin.npy
+data/viral/pred_Seed6mer_ebv_snu719_min2_twin.npy
+data/viral/pred_Seed6mer_ebv_snu719_twin.npy
+data/viral/pred_Seed6mer_ebv_snu719host_twin.npy
+data/viral/pred_TargetScanCnn_McGeary2019_ebv_akata_min2_twin.npy
+data/viral/pred_TargetScanCnn_McGeary2019_ebv_akata_twin.npy
+data/viral/pred_TargetScanCnn_McGeary2019_ebv_akatahost_twin.npy
+data/viral/pred_TargetScanCnn_McGeary2019_ebv_snu719_min2_twin.npy
+data/viral/pred_TargetScanCnn_McGeary2019_ebv_snu719_twin.npy
+data/viral/pred_TargetScanCnn_McGeary2019_ebv_snu719host_twin.npy
+
+## archive 2 of 2 -- mreseeker_viral_ebv_scan_v2.tar.gz  479927748 bytes
+# sha256 393e08b1862a5b2573bbe504d41aa9e9fbde07b8037e92a0090340037c6b4c11
+# Opt-in (MRESEEKER_VIRAL_EBV_SCAN=1): only the free-response half needs it. Without it
+# the EBV FROC scores must be recomputed, ~12 h for TargetScanCnn alone even sharded
+# (src/viral/README.md section 6, --workers).
+
+## tier 2 -- scan spaces (rebuild with froc_scan.py build --dataset ebv_{akata,snu719}_min2)
+data/viral/froc/ebv_akata_min2_utr3/positives.tsv
+data/viral/froc/ebv_akata_min2_utr3/space.npz
+data/viral/froc/ebv_akata_min2_utr3/valid.npy
+data/viral/froc/ebv_snu719_min2_utr3/positives.tsv
+data/viral/froc/ebv_snu719_min2_utr3/space.npz
+data/viral/froc/ebv_snu719_min2_utr3/valid.npy
+
+## tier 3 -- score arrays and per-budget detections (the expensive item)
+data/viral/froc/ebv_akata_min2_utr3/scores_MRESeeker.npy
+data/viral/froc/ebv_akata_min2_utr3/scores_Random.npy
+data/viral/froc/ebv_akata_min2_utr3/scores_Seed6mer.npy
+data/viral/froc/ebv_akata_min2_utr3/scores_TargetScanCnn_McGeary2019.npy
+data/viral/froc/ebv_snu719_min2_utr3/scores_MRESeeker.npy
+data/viral/froc/ebv_snu719_min2_utr3/scores_Random.npy
+data/viral/froc/ebv_snu719_min2_utr3/scores_Seed6mer.npy
+data/viral/froc/ebv_snu719_min2_utr3/scores_TargetScanCnn_McGeary2019.npy
+data/viral/froc/ebv_akata_min2_utr3/found_MRESeeker_0.1.npy
+data/viral/froc/ebv_akata_min2_utr3/found_MRESeeker_1.npy
+data/viral/froc/ebv_akata_min2_utr3/found_MRESeeker_10.npy
+data/viral/froc/ebv_akata_min2_utr3/found_MRESeeker_100.npy
+data/viral/froc/ebv_akata_min2_utr3/found_Random_0.1.npy
+data/viral/froc/ebv_akata_min2_utr3/found_Random_1.npy
+data/viral/froc/ebv_akata_min2_utr3/found_Random_10.npy
+data/viral/froc/ebv_akata_min2_utr3/found_Random_100.npy
+data/viral/froc/ebv_akata_min2_utr3/found_Seed6mer_0.1.npy
+data/viral/froc/ebv_akata_min2_utr3/found_Seed6mer_1.npy
+data/viral/froc/ebv_akata_min2_utr3/found_Seed6mer_10.npy
+data/viral/froc/ebv_akata_min2_utr3/found_Seed6mer_100.npy
+data/viral/froc/ebv_akata_min2_utr3/found_TargetScanCnn_McGeary2019_0.1.npy
+data/viral/froc/ebv_akata_min2_utr3/found_TargetScanCnn_McGeary2019_1.npy
+data/viral/froc/ebv_akata_min2_utr3/found_TargetScanCnn_McGeary2019_10.npy
+data/viral/froc/ebv_akata_min2_utr3/found_TargetScanCnn_McGeary2019_100.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_MRESeeker_0.1.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_MRESeeker_1.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_MRESeeker_10.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_MRESeeker_100.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_Random_0.1.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_Random_1.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_Random_10.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_Random_100.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_Seed6mer_0.1.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_Seed6mer_1.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_Seed6mer_10.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_Seed6mer_100.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_TargetScanCnn_McGeary2019_0.1.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_TargetScanCnn_McGeary2019_1.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_TargetScanCnn_McGeary2019_10.npy
+data/viral/froc/ebv_snu719_min2_utr3/found_TargetScanCnn_McGeary2019_100.npy

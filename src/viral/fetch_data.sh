@@ -345,4 +345,46 @@ MSG
   exit 1
 fi
 
+
+# --- TargetScan 7 context++ release files --------------------------------------
+# For the `TargetScan7ctx_Custom` free-response competitor (src/viral/targetscan_custom.py):
+# TargetScan's own Perl, run unmodified. Two archives from targetscan.org, pinned by
+# sha256 because targetscan.org serves its *HTML* behind an Anubis proof-of-work wall --
+# the data_download page cannot be scraped for the current link, and these two static
+# paths are what that page points at for Release 8.0. If a path 404s, the release layout
+# moved; the files are small and the pinned hashes identify them exactly.
+TS="$ROOT/data/viral/targetscan7"
+ts_get () {   # url  sha256  description
+  local url="$1" want="$2" what="$3" zip="$TS/$(basename "$1")"
+  if [[ ! -s "$zip" ]]; then
+    echo "-> targetscan: $what"
+    curl -fsSL --retry 3 --retry-delay 2 -o "$zip.tmp" "$url"
+    mv "$zip.tmp" "$zip"
+  fi
+  local got; got=$(sha256sum "$zip" | cut -d' ' -f1)
+  [[ "$got" == "$want" ]] || { echo "ERROR: $what sha256 $got != $want" >&2; exit 1; }
+}
+mkdir -p "$TS"
+{
+  ts_get "https://www.targetscan.org/vert_80/vert_80_data_download/targetscan_70.zip" \
+    6e23c72a920f2a58ecf783fe33a6929bc16bbeb5359b020505c0fc95019bd749 "site-finder script"
+  ts_get "https://www.targetscan.org/vert_80/vert_80_data_download/TargetScan7_context_scores.zip" \
+    bc79560d5ee389672beffb5332bfc52695c63f6c846c7574bdf21d5b9c95118e "context++ scripts and parameters"
+  # Flatten both archives into $TS: targetscan_custom.py copies the five files it needs
+  # from there into the arm's work directory, so the layout below is the contract.
+  unzip -qo "$TS/targetscan_70.zip" -d "$TS"
+  unzip -qoj "$TS/TargetScan7_context_scores.zip" \
+    'TargetScan7_context_scores/*' -x 'TargetScan7_context_scores/RNAplfold_in_out/*' -d "$TS"
+  for f in targetscan_70.pl targetscan_70_context_scores.pl targetscan_count_8mers.pl \
+           TA_SPS_by_seed_region.txt Agarwal_2015_parameters.txt; do
+    [[ -s "$TS/$f" ]] || { echo "ERROR: $TS/$f missing after unzip" >&2; exit 1; }
+  done
+  # All 4^7 seed regions, so TA and SPS are defined for every viral seed -- the reason
+  # context++ extends to miRNAs TargetScan has never seen.
+  nseed=$(( $(wc -l < "$TS/TA_SPS_by_seed_region.txt") - 1 ))
+  [[ "$nseed" -eq 16384 ]] || { echo "ERROR: TA_SPS has $nseed seeds, expected 16384" >&2; exit 1; }
+  echo "   targetscan7: scripts + parameters in $TS ($nseed seed regions)"
+}
+
+
 echo "OK"

@@ -1,0 +1,28 @@
+[workspace]
+channels = ["conda-forge", "bioconda"]
+name = "targetscan"
+platforms = ["linux-64"]
+version = "0.1.0"
+
+# The environment for the TargetScan 7 context++ arm (`src/viral/targetscan_custom.py`).
+#
+# A third environment, because this comparator is neither a miRBench predictor nor one of
+# ours: it is TargetScan's own Perl, and its only hard external dependency is RNAplfold
+# from the ViennaRNA package, which computes the site-accessibility (SA) feature. The
+# context++ script runs RNAplfold itself, per UTR, so the binary has to be on PATH --
+# `dependencies/mirbench` pins `ViennaRNA` as a *PyPI* dependency, which supplies the
+# `RNA` Python module and no command-line tools, and that environment is pinned to
+# reproduce the published competitor arrays and must not be altered to add a binary.
+#
+# Without RNAplfold the context++ script still runs and silently sets every SA
+# contribution to 0, which is a different model from the one TargetScan.org serves. The
+# arm therefore asserts the binary is present rather than accepting that fallback.
+#
+# Perl is pinned too: the scripts use `grep -P` through a shell-out, so they need a Perl
+# and a GNU grep, not a specific Perl version -- the pin is for reproducibility, not
+# because 5.32 is required.
+
+[dependencies]
+perl = "==5.32.1"
+viennarna = "==2.6.4"
+grep = "*"
