@@ -21,8 +21,15 @@ version = "0.1.0"
 # Perl is pinned too: the scripts use `grep -P` through a shell-out, so they need a Perl
 # and a GNU grep, not a specific Perl version -- the pin is for reproducibility, not
 # because 5.32 is required.
+#
+# The conserved-site arm (`targetscan_conserved.py`, src/viral/README.md 3k) runs two more
+# of TargetScan's scripts -- targetscan_70_BL_bins.pl and targetscan_70_BL_PCT.pl -- which
+# need two Perl modules that are not core: Statistics::Lite for summary statistics and
+# Bio::TreeIO (BioPerl) for parsing the phylogeny files. Those are the only additions.
 
 [dependencies]
 perl = "==5.32.1"
 viennarna = "==2.6.4"
 grep = "*"
+perl-statistics-lite = "*"
+perl-bioperl = "*"

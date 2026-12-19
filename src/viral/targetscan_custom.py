@@ -15,10 +15,20 @@ What this is, and why it is not `TargetScanCnn_McGeary2019`
 ----------------------------------------------------------
 The panel already carries `TargetScanCnn_McGeary2019`: the 2019 biochemical CNN, run
 through miRBench on 50-nt windows. This is the *other* TargetScan — the classic
-TargetScan 7 seed-match + context++ pipeline, which is what targetscan.org serves when
-you paste in a miRNA sequence it does not know ("TargetScan Custom"), and so what someone
-studying a BART or K12 miRNA would actually run. The two are different models and are
-reported as two predictors; `TargetScan7ctx_Custom` is this one.
+TargetScan 7 seed-match + context++ pipeline (Agarwal et al. 2015), run from TargetScan's
+own distributed Perl on a miRNA it has never annotated. The two are different models and
+are reported as two predictors; `TargetScan7ctx_Custom` is this one.
+
+The `_Custom` suffix means "run on a custom, unannotated miRNA" — it does **not** mean
+the web page targetscan.org labels "TargetScan Custom". That page is a different and much
+older thing: it is headed "TargetScanHuman 5.2 Custom", it runs TargetScanS (Lewis et al.
+2005), it takes only nucleotides 2-8 of the small RNA, and it reports *conserved* sites
+only, with no context++ score at all. Scoring a novel miRNA with context++ is instead what
+TargetScan's own FAQ directs you to do by hand: "If you'd like to see all sites for a novel
+miRNA not included in our database, you can download the TargetScan code ... and run the
+TargetScan algorithm on any set of seed regions you want", and the same download pages ship
+the context-score scripts. That is exactly the route taken here. So this is the current
+TargetScan method applied to a viral miRNA, not a reproduction of a web tool's output.
 
 Why only the free-response arm
 ------------------------------

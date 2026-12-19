@@ -30,10 +30,15 @@ This folder reports that test. Procedures are summarised here and specified in
 5. **The lead survives the harder task.** Scanning whole 3'UTRs — 5.98 M (window, miRNA)
    slots, every non-site window competing — MRESeeker leads at every matched false-call
    budget, recovering **195 sites at 44.0% precision** where TargetScan 7 context++
-   recovers 69 at 21.4% and TargetScanCnn 27 at 9.6%. Context++ is the stronger of the two
-   TargetScans here, and it saturates at 18.0% recall because it scores only windows
-   holding a canonical seed — a structural ceiling MRESeeker doubles at ≤10×P.
-   TargetScanCnn does not beat a 6mer baseline on this task; MRESeeker does, by 1.7–3×.
+   recovers 69 at 21.4%, TargetScanS Custom 48 at 17.3% and TargetScanCnn 27 at 9.6%.
+   Context++ is the strongest of the three TargetScans here, and it saturates at 18.0%
+   recall because it scores only windows holding a canonical seed — a structural ceiling
+   MRESeeker doubles at ≤10×P. The conserved-site tool that targetscan.org actually serves
+   for a novel miRNA saturates far lower still, at **4.83%**: conservation discards about
+   three quarters of the recall available from the seed match, for reasons unrelated to
+   targeting; the same contrast replicates on both EBV cell lines (78% and 64% discarded).
+   TargetScanCnn does not beat a 6mer baseline on this task; MRESeeker does, by
+   1.7–3×.
    Recall in free response is far below twin AUC for every model, and the size of that gap
    is the point.
 6. **It replicates on a second virus, in two new cell lines.** No EBV hybrid coordinates
@@ -119,12 +124,26 @@ exactly as designed.
 
 **Comparators.** TargetScanCnn (McGeary 2019), a canonical 6mer seed rule, and a
 uniform-random predictor, all run through miRBench on identical windows. The free-response
-arm carries a fourth, **TargetScan 7 context++** — the classic seed-match + context++
-pipeline that targetscan.org runs on a miRNA it does not know ("TargetScan Custom"),
-distinct from the 2019 CNN and run from TargetScan's own unmodified Perl. It appears only
-there (on KSHV and on EBV SNU719, not on the much smaller Akata), because on the twin sets
-it is pinned to the seed baseline by construction rather than measured;
-[`src/viral/README.md` §3j](../../src/viral/README.md) gives the arithmetic.
+arm carries two more, both run from TargetScan's own unmodified Perl and both distinct
+from the 2019 CNN:
+
+- **TargetScan 7 context++** — the classic seed-match + context++ pipeline (Agarwal et al.
+  2015) applied to a miRNA TargetScan has never annotated, which is the route TargetScan's
+  own FAQ points to for a novel miRNA.
+- **TargetScanS Custom (conserved)** — the tool targetscan.org actually serves under the
+  name "TargetScan Custom": the 5.2-era page that runs TargetScanS (Lewis et al. 2005) and
+  reports *conserved* 8mer and 7mer sites only, with no context++ score. Conservation is
+  computed from TargetScan's own 84-species 3'UTR alignment and its branch-length
+  thresholds.
+
+The two answer different questions — "what does TargetScan's current method say?" versus
+"what does a virologist get from the website?" — and the gap between them is itself a
+result. [`src/viral/README.md` §3j and §3k](../../src/viral/README.md) give both in full.
+
+Neither appears in the twin panel. There, both emit a row only where a 7mer-or-better site
+exists, so the pair is settled by seed presence alone in ~99.95% of cases and the twin AUC
+is pinned to the seed baseline by construction rather than measured; §3j gives the
+arithmetic. Free response is where the restriction becomes a measurement instead.
 
 ### Coordinate provenance: why the primary coordinates are read-anchored, not TarBase's
 
@@ -305,6 +324,7 @@ expressed as a multiple of the 2 567 positives.
 | --- | ---: | ---: | ---: | ---: |
 | **MRESeeker** | **7.60%** / **44.0%** | **18.27%** / **15.7%** | **36.81%** / 3.6% | **65.02%** / 0.75% |
 | TargetScan7 context++ | 2.69% / 21.4% | 12.54% / 11.7% | 18.00% / 5.3% | 18.00% / 5.3% |
+| TargetScanS Custom (conserved) | 1.87% / 17.3% | 4.83% / 11.2% | 4.83% / 11.2% | 4.83% / 11.2% |
 | TargetScanCnn | 1.05% / 9.6% | 6.74% / 6.5% | 24.19% / 2.5% | 37.32% / 0.72% |
 | Seed6mer | 0.04% / 6.7% | 1.01% / 5.1% | 21.46% / 3.0% | 21.46% / 3.0% |
 | **Random** | 0% / 0% | 0.08% / 0.09% | 0.93% / 0.10% | 9.93% / 0.10% |
@@ -325,6 +345,7 @@ the subsets hold slightly more than N sites. Both this table and its absolute-co
 | --- | ---: | ---: | ---: | ---: | ---: |
 | **MRESeeker** | **18.8±2.9%** / **16.5±2.1%** | **18.5±1.8%** / **16.0±1.3%** | **18.5±1.0%** / **16.0±0.8%** | **18.4±0.7%** / **15.9±0.6%** | **18.3±0.2%** / **15.9±0.3%** |
 | TargetScan7 context++ | 13.2±2.4% / 12.1±1.9% | 13.0±1.5% / 11.8±1.2% | 13.0±0.9% / 11.7±0.8% | 13.0±0.6% / 11.6±0.5% | 12.9±0.2% / 11.5±0.2% |
+| TargetScanS Custom | 5.0±1.6% / 11.9±3.7% | 5.1±1.0% / 11.8±2.4% | 5.0±0.7% / 11.7±1.6% | 4.9±0.4% / 11.4±0.9% | 4.9±0.1% / 11.2±0.3% |
 | TargetScanCnn | 6.9±1.8% / 6.7±1.6% | 6.8±1.0% / 6.5±0.9% | 6.8±0.7% / 6.5±0.7% | 6.8±0.5% / 6.5±0.4% | 6.8±0.1% / 6.5±0.1% |
 | Seed6mer | 1.0±0.6% / 5.2±3.2% | 1.0±0.4% / 5.2±1.8% | 1.0±0.2% / 5.3±1.2% | 1.0±0.2% / 5.2±0.7% | 1.0±0.0% / 5.2±0.2% |
 | **Random** | 0.07±0.10% / 0.12±0.17% | 0.08±0.07% / 0.12±0.09% | 0.08±0.04% / 0.11±0.05% | 0.08±0.03% / 0.10±0.03% | 0.08±0.00% / 0.09±0.00% |
@@ -339,6 +360,7 @@ budget, and Random, finding 0–2 sites at any admissible threshold, takes the c
 | --- | ---: | ---: | ---: | ---: | ---: |
 | MRESeeker | 94.0±14.3 / 476.4±23.6 | 185.4±17.5 / 970.9±27.7 | 278.3±15.4 / 1,465.1±34.2 | 368.8±14.2 / 1,949.0±44.6 | 458.4±5.4 / 2,432.9±56.8 |
 | TargetScan7 context++ | 66.0±11.9 / 476.7±22.0 | 130.4±14.5 / 976.0±21.2 | 195.9±14.0 / 1,480.6±17.5 | 259.3±12.0 / 1,977.0±17.2 | 322.1±4.4 / 2,477.8±14.8 |
+| TargetScanS Custom | 25.2±8.2 / 186.6±20.1 | 50.7±10.4 / 378.4±25.1 | 75.4±10.3 / 571.0±26.6 | 98.6±8.2 / 768.1±24.5 | 121.9±3.4 / 967.0±9.0 |
 | TargetScanCnn | 34.4±8.9 / 478.7±21.5 | 67.8±10.3 / 976.3±22.0 | 102.7±11.0 / 1,473.5±18.6 | 136.2±9.0 / 1,968.9±22.1 | 169.7±3.6 / 2,452.3±17.5 |
 | Seed6mer | 5.1±3.2 / 91.3±23.9 | 10.3±3.7 / 187.1±22.8 | 15.5±3.6 / 279.9±23.4 | 20.3±3.0 / 373.2±19.5 | 25.4±1.0 / 467.9±7.6 |
 | Random | 0.4±0.5 / 112.8±165.1 | 0.8±0.7 / 473.9±372.8 | 1.2±0.7 / 976.4±452.3 | 1.5±0.6 / 1,512.9±417.6 | 2.0±0.1 / 2,164.2±94.4 |
@@ -365,6 +387,27 @@ reported as a second TargetScan rather than a replacement: the two are different
 from different code in different environments, and they fail in different places. The
 ordering also reverses at the loose end, where context++ has already saturated and the CNN
 has not.
+
+**And the weakest TargetScan is the one the website hands you.** `TargetScanS Custom` is
+the only one of the three that is literally the tool targetscan.org serves for a novel
+small RNA, and on the same grid it saturates at **124 of 2 567 sites (4.83%)** against
+context++'s 462 (18.0%). Both are restricted to 7mer-or-better sites; the only difference
+between them is that this one keeps just the sites whose match is conserved across
+TargetScan's 84-species alignment. **Conservation therefore discards about three quarters
+of the recall that was reachable from the seed match alone** — and it does so for reasons
+that have nothing to do with targeting, since no vertebrate lineage has been under
+selection to retain sites for a herpesvirus miRNA. The figure to read here is a property of
+the tool's premise, not of its seed matching, which §3j already measures.
+
+Two qualifications matter. First, it is *precise* where it calls — 11.2% at ≤1×P, level
+with context++'s 11.7%, and 48 sites against the 2019 CNN's 27 at ≤0.1×P. So the finding is
+that it is nearly blind, not that it is inaccurate, and "TargetScan Custom is inaccurate"
+would be the wrong reading. Second, the zero-adjacent result is only interpretable because
+a **let-7 positive control** was scored through the identical pipeline: 43.8% of its 7mer+
+sites came back conserved (238 of 544) against 11.5% for the viral miRNAs (1 528 of
+13 259), over the same genes, alignment and thresholds. A broken species list or a missing
+phylogeny would also have produced a low viral number, and the control is what separates
+the two; `run` refuses its output if let-7 fails. See §3k.
 
 Three things to read carefully:
 
@@ -472,6 +515,7 @@ slots and 109 positives.
 | --- | ---: | ---: | ---: | ---: |
 | **MRESeeker** | **5.93%** / **38.3%** | **16.29%** / **14.3%** | **33.34%** / **3.2%** | **56.49%** / 0.58% |
 | TargetScan7 context++ | 2.36% / 19.1% | 9.49% / 8.7% | 17.27% / 3.1% | 17.27% / 3.1% |
+| TargetScanS Custom (conserved) | 0.61% / 5.8% | 3.82% / 6.0% | 3.82% / 6.0% | 3.82% / 6.0% |
 | TargetScanCnn | 0.82% / 7.7% | 5.52% / 5.4% | 19.40% / 1.9% | 37.98% / 0.39% |
 | Seed6mer | 0.13% / 8.8% | 1.07% / 3.3% | 1.07% / 3.3% | 21.95% / **1.7%** |
 | **Random** | 0% / 0% | 0.01% / 0.01% | 0.40% / 0.04% | 3.98% / 0.04% |
@@ -480,6 +524,7 @@ slots and 109 positives.
 | --- | ---: | ---: | ---: | ---: |
 | **MRESeeker** | **24.8%** / **75.0%** | **56.0%** / **36.5%** | **65.1%** / **6.1%** | **77.1%** / 0.80% |
 | TargetScan7 context++ | 11.9% / 59.1% | 29.4% / 23.5% | 43.1% / **7.5%** | 43.1% / **7.5%** |
+| TargetScanS Custom (conserved) | 0% / 0% | 13.8% / 12.9% | 15.6% / 10.9% | 15.6% / 10.9% |
 | TargetScanCnn | 0.9% / 50.0% | 10.1% / 9.2% | 44.0% / 4.3% | 62.4% / 0.72% |
 | Seed6mer | 0% / 0% | 0.9% / 1.4% | 0.9% / 1.4% | 46.8% / 2.2% |
 | **Random** | 0% / 0% | 0% / 0% | 0% / 0% | 1.8% / 0.02% |
@@ -503,6 +548,22 @@ SNU719's 3'UTR positives that carry a canonical 7mer-or-better site. MRESeeker's
 context++ is 2.5× at ≤0.1×P (749 vs 298) and 1.7× at ≤1×P, narrower than its 2.9× over the
 CNN but in the same direction, and context++ is the only one of the five that stops
 gaining sites past the ≤10×P rung.
+
+**And the conservation result replicates on both cell lines.** The two TargetScan arms see
+exactly the same 7mer-or-better sites, so the gap between them isolates the conservation
+filter alone. On SNU719 it takes the reachable recall from 2 183 sites (17.27%) down to
+**483 (3.82%)**, discarding 78%; on Akata from 47 (43.1%) to **17 (15.6%)**, discarding
+64%; on KSHV from 462 (18.00%) to **124 (4.83%)**, discarding 73%. In each case the let-7
+positive control separates cleanly from the viral miRNAs over the same genes, alignment and
+thresholds — 43.8% vs 11.5% of 7mer+ sites conserved on KSHV, 45.0% vs 15.8% on Akata,
+41.1% vs 12.2% on SNU719 — so the low viral numbers are the conservation filter behaving as
+designed on a miRNA no vertebrate lineage has ever been selected to accommodate, not a
+broken species list or phylogeny. Where it does call, it is about as precise as context++
+(6.0% vs 8.7% at ≤1×P on SNU719, 12.9% vs 23.5% on Akata): the finding is that the tool the
+website hands you is nearly blind to these sites, not that it is inaccurate. Two cells
+deserve care — Akata's ≤0.1×P is **0 of 109** because that budget permits a single false
+call and the arm's sparse high-branch-length head does not clear it, and SNU719's 0.61% at
+≤0.1×P rests on 77 hits.
 
 **Akata moves the ceiling, which is the sharper test of it.** Context++ saturates there at
 47 of 109 sites (**43.1%**) rather than ~18%, against the **42.7%** of Akata's 3'UTR
@@ -549,6 +610,7 @@ than stopping at the KSHV-sized 2 500, which is only 20% of its 12 640 positives
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **MRESeeker** | **82.1** | **162.1** | **242.8** | **323.6** | **405.5** | **807.6** | **1,214.8** | **1,624.8** | **2,035.9** |
 | TargetScan7 context++ | 47.1 | 93.1 | 140.7 | 186.6 | 233.7 | 469.7 | 708.5 | 948.1 | 1,186.2 |
+| TargetScanS Custom (conserved) | 19.5 | 38.8 | 57.3 | 75.7 | 93.8 | 189.8 | 285.3 | 381.6 | 477.8 |
 | TargetScanCnn | 28.0 | 54.5 | 81.4 | 108.8 | 136.2 | 271.5 | 411.0 | 550.1 | 689.6 |
 | Seed6mer | 5.8 | 11.1 | 16.5 | 21.9 | 27.4 | 53.2 | 79.3 | 106.5 | 133.5 |
 | Random | 0.0 | 0.1 | 0.1 | 0.1 | 0.2 | 0.3 | 0.5 | 0.8 | 1.0 |

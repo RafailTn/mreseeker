@@ -386,5 +386,51 @@ mkdir -p "$TS"
   echo "   targetscan7: scripts + parameters in $TS ($nseed seed regions)"
 }
 
+# For the `TargetScanS_Custom` free-response competitor (src/viral/targetscan_conserved.py):
+# the conserved-site arm, which is the tool targetscan.org actually serves as "TargetScan
+# Custom". It needs two further downloads -- the branch-length/PCT scripts with their
+# phylogenies, and TargetScan's 84-species 3'UTR alignment, which is the only large input
+# in this repository (795 MB compressed, 7.3 GB on disk). Conservation cannot be computed
+# without it: a site is conserved iff the 7mer match is present at the orthologous
+# position in enough other vertebrates, which is a statement about the alignment.
+#
+# Skipped unless MRESEEKER_VIRAL_CONSERVED=1, because every other arm runs without it and
+# 7.3 GB is a lot to fetch for one competitor. src/viral/README.md section 3k says what it
+# buys.
+TSC="$ROOT/data/viral/targetscan_cons"
+if [[ "${MRESEEKER_VIRAL_CONSERVED:-0}" == "1" ]]; then
+  mkdir -p "$TSC/dl" "$TSC/blpct"
+  tsc_get () {   # url  sha256  dest-dir  description
+    local url="$1" want="$2" dir="$3" what="$4" zip="$3/$(basename "$1")"
+    if [[ ! -s "$zip" ]]; then
+      echo "-> targetscan-cons: $what"
+      curl -fL --retry 3 --retry-delay 2 --progress-bar -o "$zip.tmp" "$url"
+      mv "$zip.tmp" "$zip"
+    fi
+    local got; got=$(sha256sum "$zip" | cut -d' ' -f1)
+    [[ "$got" == "$want" ]] || { echo "ERROR: $what sha256 $got != $want" >&2; exit 1; }
+  }
+  tsc_get "https://www.targetscan.org/vert_80/vert_80_data_download/targetscan_70_BL_PCT.zip" \
+    5ecd0e90c69b42c53d8820ec6cd1d8b8b32f85608fe03c30d567a99669be5885 \
+    "$TSC/blpct" "branch-length / PCT scripts and phylogenies"
+  tsc_get "https://www.targetscan.org/vert_80/vert_80_data_download/UTR_Sequences.txt.zip" \
+    65efe0b468ec6deae87965d7215bf7f39f40faa6069d7f056ca298fd293bce26 \
+    "$TSC/dl" "84-species 3'UTR alignment (795 MB)"
+  unzip -qoj "$TSC/blpct/targetscan_70_BL_PCT.zip" -d "$TSC/blpct"
+  [[ -s "$TSC/dl/UTR_Sequences.txt" ]] || unzip -qoj "$TSC/dl/UTR_Sequences.txt.zip" -d "$TSC/dl"
+  for f in blpct/targetscan_70_BL_bins.pl blpct/targetscan_70_BL_PCT.pl \
+           blpct/Tree.generic.txt dl/UTR_Sequences.txt; do
+    [[ -s "$TSC/$f" ]] || { echo "ERROR: $TSC/$f missing after unzip" >&2; exit 1; }
+  done
+  # Ten per-bin phylogenies plus the generic one; BL_bins and BL_PCT both die without them.
+  ntree=$(ls "$TSC"/blpct/Tree.bin_*.txt 2>/dev/null | wc -l)
+  [[ "$ntree" -eq 10 ]] || { echo "ERROR: $ntree bin trees, expected 10" >&2; exit 1; }
+  nsp=$(awk -F'\t' 'NR>1{if(!k)k=$1; if($1==k) n++; else {print n; exit}}' "$TSC/dl/UTR_Sequences.txt")
+  [[ "$nsp" -eq 84 ]] || { echo "ERROR: alignment has $nsp species rows per gene, expected 84" >&2; exit 1; }
+  echo "   targetscan_cons: alignment ($nsp species) + BL/PCT scripts in $TSC"
+else
+  echo "   targetscan_cons: skipped (set MRESEEKER_VIRAL_CONSERVED=1 for the 7.3 GB alignment)"
+fi
+
 
 echo "OK"

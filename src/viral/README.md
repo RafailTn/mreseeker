@@ -15,6 +15,7 @@ existing files.
 | GRCh38 primary assembly + `.fai` | local | **asserted**, not downloaded (3 GB); `MRESEEKER_HG38` | cutting 50-nt windows |
 | GENCODE v47 GTF | local | **asserted**; `GENCODE_GTF` | transcript↔genome liftover, regions, 3'UTRs |
 | TargetScan 7 scripts + parameters | `targetscan.org` Release 8.0 download paths | download ×2, pinned by sha256; asserted 16 384 seed regions | the `TargetScan7ctx_Custom` competitor (§3j) |
+| TargetScan 84-species 3'UTR alignment + BL/PCT scripts | `targetscan.org` Release 8.0 download paths | download ×2, pinned by sha256; asserted 84 species and 10 bin trees; **opt-in, 7.3 GB** | the `TargetScanS_Custom` competitor (§3k) |
 | microT-CNN suppl. table | Europe PMC `PMC11685103` | `supplementaryFiles` zip | the 2 789 published sites |
 | KSHV qCLASH `.hyb` ×9 | GEO **GSE101978** | NCBI FTP, ~241 MB | hybrid arm + both controls |
 | Ungerleider suppl. | Europe PMC `PMC8130916` | `supplementaryFiles` zip (`ppat.1009217.s015.xlsx`) | gene-level arm |
@@ -415,14 +416,24 @@ twin sets and the twin prediction caches) whenever an EBV twin set is missing, a
 array) when `MRESEEKER_VIRAL_EBV_SCAN=1`. Everything downstream of the `.tsv` files runs
 from the committed scripts unchanged, whichever way the `.tsv` files arrived.
 
-### 3j. TargetScan 7 context++ ("TargetScan Custom") → `scores_TargetScan7ctx_Custom.npy`
+### 3j. TargetScan 7 context++ on a custom miRNA → `scores_TargetScan7ctx_Custom.npy`
 
 `targetscan_custom.py`, run in `dependencies/targetscan` (perl 5.32 + ViennaRNA 2.6.4).
 This is the **other** TargetScan: the panel already carries `TargetScanCnn_McGeary2019`,
 the 2019 biochemical CNN scored on 50-nt windows through miRBench, and this is the classic
-TargetScan 7 seed-match + context++ pipeline that targetscan.org runs on a miRNA it does
-not know — what someone studying a BART or K12 miRNA would actually use. Both are
-reported, as two predictors.
+TargetScan 7 seed-match + context++ pipeline (Agarwal et al. 2015), run from TargetScan's
+own distributed Perl on a miRNA it has never annotated. Both are reported, as two
+predictors.
+
+**The `_Custom` suffix means "on a custom, unannotated miRNA", not the web page called
+"TargetScan Custom".** That page is a different and older thing — headed "TargetScanHuman
+5.2 Custom", running TargetScanS (Lewis et al. 2005), taking only nucleotides 2-8 and
+reporting *conserved* sites only, with no context++ score. Running context++ on a novel
+miRNA is instead what TargetScan's FAQ tells you to do yourself: "you can download the
+TargetScan code ... and run the TargetScan algorithm on any set of seed regions you want",
+and the same download pages ship the context-score scripts. That is the route taken here,
+so this is the current TargetScan method applied to a viral miRNA rather than a
+reproduction of any web tool's output.
 
 TargetScan's own Perl is run unmodified, in three stages:
 
@@ -509,6 +520,120 @@ so that predicted calls and observed hits stay commensurable. It applies to ever
 predictor in the arm equally and no number here depends on which rule is chosen, but it
 should be reconciled: see `results/viral/README.md`.
 
+### 3k. TargetScan Custom, the conserved-site tool → `scores_TargetScanS_Custom.npy`
+
+`targetscan_conserved.py`, run in the same `dependencies/targetscan` environment with two
+further Perl modules (`Statistics::Lite`, `Bio::TreeIO`). This is the **third** TargetScan
+in the panel, and the only one that is literally the thing targetscan.org serves under the
+name "TargetScan Custom": the page headed *TargetScanHuman 5.2 Custom*, which takes
+nucleotides 2–8 of a novel small RNA and reports **conserved** 8mer and 7mer sites, citing
+TargetScanS (Lewis et al. 2005). It computes no context++ score.
+
+So §3j and §3k are not two framings of one thing; they answer different questions:
+
+| | §3j `TargetScan7ctx_Custom` | §3k `TargetScanS_Custom` |
+| --- | --- | --- |
+| Question | what does TargetScan's *current method* say about this viral miRNA? | what does a virologist actually *get from the website*? |
+| Algorithm | TargetScan 7 seed match + context++ (Agarwal 2015) | TargetScanS (Lewis 2005) + branch-length conservation |
+| Sites reported | every 7mer+ site | only those passing a BL threshold |
+| Score | −context++ | branch length |
+| Provenance | the route TargetScan's FAQ points to for a novel miRNA | the Custom page itself |
+
+Conservation comes from TargetScan's own 84-species 3'UTR alignment and its own unmodified
+Perl, in three stages: `targetscan_70_BL_bins.pl` assigns each UTR a conservation bin,
+`targetscan_70.pl` finds sites and groups them across orthologous positions, and
+`targetscan_70_BL_PCT.pl` turns each group into a branch length and flags the site
+conserved against site-type-specific thresholds — **8mer ≥ 0.8, 7mer-m8 ≥ 1.3, 7mer-1A
+≥ 1.6** (`README_BL_PCT_70.txt`). On TargetScan's own sample data this chain reproduces
+their shipped `targetscan_70_output.BL_PCT.txt` **byte-identically**, all 214 rows — a
+tighter check than §3j's, which differs in SA by ViennaRNA version drift.
+
+```
+targetscan_conserved.py prepare --arm utr3   # filter the 84-species alignment, write inputs
+targetscan_conserved.py run     --arm utr3   # BL_bins -> targetscan_70 -> BL_PCT
+targetscan_conserved.py project --arm utr3   # conserved human sites -> this arm's score vector
+```
+
+The same three stages run on the EBV cell lines with `--dataset`, after which the arm is
+scored by `froc_scan.py` exactly like every other predictor:
+
+```
+for ds in ebv_snu719_min2 ebv_akata_min2; do
+  for c in prepare run project; do
+    targetscan_conserved.py $c --arm utr3 --dataset $ds
+  done
+  froc_scan.py score   --arm utr3 --dataset $ds
+  froc_scan.py ladder  --arm utr3 --dataset $ds
+  froc_scan.py subsets --arm utr3 --dataset $ds
+done
+```
+
+`run` is the slow stage: `targetscan_70_BL_bins.pl` parses a phylogeny per UTR through
+BioPerl, so wall time scales with UTR count — ~17 min for KSHV's 1 957 UTRs and a few hours
+for SNU719's 7 126. Akata has only 120 UTRs and finishes in minutes, but 109 scanned
+positives is too few for a ladder or gene-subset row (the smallest rung is 500), so only
+`score` is meaningful there.
+
+**Why a viral miRNA is the adversarial case, and why that is the point.** Site conservation
+here is a property of the *human* 3'UTR, not of the miRNA: the question is whether a 7mer
+match at a human position is also present at the orthologous position in other
+vertebrates. That is well defined for any 7mer — which is exactly why the Custom page can
+offer "novel small RNAs" at all. But a BART or K12 seed is arbitrary with respect to human
+3'UTR evolution; no vertebrate lineage has been under selection to retain sites for a
+herpesvirus miRNA. A genuine viral target site therefore has no reason to be conserved, and
+the filter should remove most true positives for reasons that have nothing to do with
+targeting. What this arm measures is a property of the *tool's premise*. The unfiltered
+7mer+ ceiling is already measured in §3j and is not re-measured here.
+
+Decisions the numbers depend on:
+
+- **A zero is a result, not a failure — so a positive control carries the claim.** A viral
+  miRNA having no conserved site is the expected outcome, and is indistinguishable from a
+  silently broken species list or missing phylogeny, both of which also yield zero.
+  `prepare` therefore adds **let-7** as a family alongside the viral miRNAs, over the same
+  genes, the same alignment and the same thresholds. `run` asserts that let-7 comes back
+  with conserved sites and refuses the output otherwise; a viral zero can only be read once
+  that passes. let-7 is not in the scan space, so `project` drops it as "miRNA not in scan
+  space" and it cannot reach the grid.
+- **All 84 species are listed for every viral family.** `targetscan_70.pl` looks for sites
+  only in species where a family is annotated, so conservation cannot be assessed unless the
+  seed is sought in all of them — which is what the Custom page does for a novel small RNA.
+- **Conserved sites are ranked by branch length.** The web tool emits a set, not a ranking,
+  which would give a single operating point. BL is continuous and is the quantity its own
+  threshold is applied to, so this arm keeps only the sites the tool would show (conserved
+  flag `x`) and ranks those by BL. The loosest threshold therefore reproduces the tool's own
+  output exactly — every site it would list and no other — and the curve above it says only
+  how those sites order among themselves.
+- **Coordinates are anchored by sequence, not by annotation.** TargetScan's alignment is
+  keyed to its own RefSeq-based UTR set, whose human 3'UTR for a gene is generally not the
+  GENCODE 3'UTR this scan is built from. Rather than assume they agree, `project` takes each
+  conserved site with 12 nt of flank either side from TargetScan's *own* human UTR and
+  locates that 32-nt string in this arm's transcript 3'UTR, requiring a unique match. A site
+  whose anchor is absent or repeated is dropped and counted, so an annotation difference
+  costs recall visibly instead of silently misplacing a site.
+- **PCT is `NA` throughout**, for the reason given in §3j, and is unused — the conserved
+  flag comes from BL, not from PCT.
+- **6mers are discarded.** `targetscan_70.pl` reports them, the Custom page does not show
+  them, and `targetscan_70_BL_PCT.pl` has no BL threshold for them.
+- **The 7.3 GB alignment is opt-in.** `fetch_data.sh` fetches it only under
+  `MRESEEKER_VIRAL_CONSERVED=1`; every other arm runs without it.
+
+What each scan actually ran, and what the control said:
+
+| `utr3` scan | genes matched | human UTRs | let-7 control, conserved 7mer+ | viral, conserved 7mer+ | placed on the grid |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `kshv_hyb_min2` | 1 260 / 1 260 | 1 957 | 238 / 544 (43.8%) | 1 528 / 13 259 (11.5%) | 1 321 / 1 528 |
+| `ebv_snu719_min2` | 4 866 / 4 866 | 7 126 | 783 / 1 906 (41.1%) | 11 137 / 91 430 (12.2%) | 9 726 / 11 137 |
+| `ebv_akata_min2` | 82 / 82 | 120 | 18 / 40 (45.0%) | 244 / 1 546 (15.8%) | 186 / 244 |
+
+Every gene in every scan was found in TargetScan's UTR set, so no recall is lost to gene
+matching; the shortfall between the last two columns is the sequence anchor failing to
+locate a unique match in this arm's GENCODE 3'UTR, which is counted against the predictor
+rather than hidden by shrinking the evaluation set. The control separates from the viral
+miRNAs by 3–4× in every scan.
+
+Window attribution is §3j's rule, unchanged.
+
 
 
 ## 4. Scripts
@@ -540,7 +665,8 @@ should be reconciled: see `results/viral/README.md`.
 | `coordinate_space.py` | are TarBase's coordinates genomic, or transcript offsets written as genomic? (`--test`) | printed |
 | `restratify_v47.py` | recompute `gene_location` from the v47 GTF (`--dry-run` to preview) | rewrites a `*_meta.tsv`, backup `.preV47` |
 | `froc_scan.py` | scan whole 3'UTRs/transcripts; free-response recall at a matched false-call budget | `results/viral_froc_*.csv` |
-| `targetscan_custom.py` | TargetScan 7 context++ ("TargetScan Custom") as a free-response competitor (§3j): prepares TargetScan's inputs, runs its Perl, projects the scored sites onto the scan grid | `froc/<arm>/scores_TargetScan7ctx_Custom.npy` |
+| `targetscan_conserved.py` | TargetScan Custom, the conserved-site tool, as a free-response competitor (§3k): filters the 84-species alignment, runs BL_bins/targetscan_70/BL_PCT, projects conserved human sites onto the scan grid | `froc/<arm>/scores_TargetScanS_Custom.npy` |
+| `targetscan_custom.py` | TargetScan 7 context++ on a custom miRNA, as a free-response competitor (§3j): prepares TargetScan's inputs, runs its Perl, projects the scored sites onto the scan grid | `froc/<arm>/scores_TargetScan7ctx_Custom.npy` |
 | `froc_yield.py`, `panel_froc_yield.py` | predicted sites per miRNA at every operating point of the published curve; its figure | `results/viral_froc_yield_*.csv` |
 | `finetune.py` | frozen-backbone probes (§3h): headroom on KSHV, KSHV→EBV transfer, label-free embedding summaries | `results/viral_probe.csv`, `data/viral/{emb,logit}_*.npy` |
 | `panel_viral.py` | figure | `results/figures/panel_viral.*` |
