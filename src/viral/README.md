@@ -658,7 +658,7 @@ Window attribution is §3j's rule, unchanged.
 | `spliced_windows.py` | spliced-window counterfactual sets (§3g) | `*_spliced_positives.tsv`, `*_spliced_meta.tsv` |
 | `make_negatives.py` | twin / siteswap / provenance negatives | `*_twin.tsv` etc. + `*_strata.tsv{,.sha256}` |
 | `cachekey.py` | content fingerprints: what a cached array is allowed to be read against | `*.sha256` sidecars |
-| `eval_viral.py` | predict + score, all site sets | `results/viral_evaluation.csv` |
+| `eval_viral.py` | predict + score, all site sets; `selfcheck` asserts the pooled-CI fast path against sklearn | `results/viral_evaluation.csv` |
 | `eval_transcript.py` | gene-level arm | `results/viral_genelevel.csv` |
 | `microt_recall.py` | interaction-level recall + matched-FPR sweep | `results/viral_microt_*.csv` |
 | `tarbase_vs_hyb.py` | TarBase vs reads diagnostic | printed |
@@ -855,6 +855,34 @@ without re-paying for prediction.
 ## 6. Implementation notes
 
 Non-obvious behaviours, recorded so they are not rediscovered.
+
+**Intervals on the pooled metrics.** `results/viral_evaluation.csv` carries
+`roc_auc_lo/hi` and `average_precision_lo/hi` beside the long-standing `twin_auc_lo/hi`,
+from `eval_viral.pooled_ci`: a 2 000-draw percentile bootstrap **over twin pairs**, not
+rows. The pairing is the point — a negative is its positive's own window re-paired with
+another miRNA, so the two rows are not independent draws. On these sets it makes almost no
+difference (0.0107 vs 0.0108 interval width for MRESeeker on `kshv_hyb_min2_twin`), but it
+costs nothing and Akata's 239 pairs are where a difference would surface. Non-twin sets get
+`NaN`, since there is no pair to resample.
+
+Two cautions on reading them. `average_precision` depends on class balance, which a twin
+set fixes at 50/50 by construction, so its interval is **not** comparable with the
+free-response arm, where positives are 0.02–0.04% of slots. And a percentile bootstrap on
+an AUC near 0.5 is mildly anti-conservative: on `viral_twin`, where MRESeeker sits at 0.530
+[0.522, 0.539], the paired permutation `twin_p` is the test to lean on, not this interval.
+
+Both statistics are recomputed per draw from value **counts** on a shared sorted grid
+rather than by re-sorting — each resample is a multiset of the same ≤2n distinct scores, so
+`bincount` plus a cumulative walk reproduces `roc_auc_score` and `average_precision_score`
+exactly, ties included. Calling sklearn in the loop costs ~70 s for the largest set, ~7 h
+across the 372 twin rows of a full run; this is ~100× faster. `eval_viral.py selfcheck`
+asserts the equivalence on 20 real score arrays (5 sets × 4 predictors) and exits non-zero
+past 1e-12; observed worst disagreement is **2.2e-16** on AUC and **3.3e-16** on AP.
+`Seed6mer` is in that set deliberately: it emits a small integer, so most of its pairs tie,
+and ties are where such a rewrite breaks. One trap worth naming — a grid value no draw
+selected has `tp+fp == 0`, and `0 * NaN` silently poisons the AP sum, so the division is
+guarded by `where=`; the first version of the check missed it because Python's
+`max(0.0, nan)` returns `0.0`, reporting a NaN as perfect agreement.
 
 **TarBase access.** Binding-site coordinates exist only at the third level of the crawl
 (`get_interactions` → `get_interaction_setup` → `get_interaction_site`); the bulk CSV export

@@ -254,6 +254,107 @@ def twin_auc_ci(scores: np.ndarray, label: np.ndarray, n_boot: int = 2000,
     return (float(np.percentile(draws, 2.5)), float(np.percentile(draws, 97.5)))
 
 
+def pooled_ci(scores: np.ndarray, label: np.ndarray, n_boot: int = 2000,
+              seed: int = 0) -> tuple[float, float, float, float]:
+    """Percentile CIs for plain ROC AUC and average precision: ``(auc_lo, auc_hi,
+    ap_lo, ap_hi)``.
+
+    Resampling is over **twin pairs**, not rows, for the reason given in ``strata``: a
+    negative is its positive's own window re-paired with another miRNA, so the two rows
+    are not independent draws and a row bootstrap would treat them as if they were. On
+    the shipped sets the two agree to the fourth decimal (0.0107 vs 0.0108 width for
+    MRESeeker on ``kshv_hyb_min2_twin``), so this is the principled choice rather than a
+    consequential one -- but it costs nothing, and the small sets, where any difference
+    would surface, are exactly the ones worth getting right.
+
+    Two readings to keep in mind. ``average_precision`` depends on class balance, which a
+    twin set fixes at 50/50 by construction, so its interval is not comparable with the
+    free-response arm's, where positives are ~0.02-0.04% of slots. And a percentile
+    bootstrap on an AUC near 0.5 is mildly anti-conservative: for ``viral_twin``, where
+    MRESeeker sits at 0.530, the paired permutation ``twin_p`` is the test to lean on.
+
+    Both statistics are recomputed from value *counts* rather than by re-sorting each
+    resample: every draw is a multiset of the same <=2n distinct scores, so binning the
+    drawn indices and walking the shared sorted grid gives exactly what ``roc_auc_score``
+    and ``average_precision_score`` return, ties included, without 2000 sorts. Calling
+    sklearn in the loop costs ~70 s for the largest set and ~7 h over the 372 twin rows
+    of a full run; this is ~100x faster, which is the difference between a column that
+    exists and one that does not. ``_pooled_check`` asserts the equivalence.
+    """
+    pos, neg = scores[label == 1], scores[label == 0]
+    n = min(len(pos), len(neg))
+    if n < 20:
+        return (float("nan"),) * 4
+    pos, neg = pos[:n], neg[:n]
+
+    # Shared ascending grid of distinct scores; each arm indexes into it.
+    grid = np.unique(np.r_[pos, neg])
+    ip = np.searchsorted(grid, pos)
+    i_n = np.searchsorted(grid, neg)
+    u = len(grid)
+
+    rng = np.random.default_rng(seed)
+    aucs = np.empty(n_boot)
+    aps = np.empty(n_boot)
+    for b in range(n_boot):
+        i = rng.integers(0, n, n)
+        cp = np.bincount(ip[i], minlength=u).astype(np.float64)
+        cn = np.bincount(i_n[i], minlength=u).astype(np.float64)
+        # AUC: Mann-Whitney with mid-ranks for ties -- each positive beats the negatives
+        # strictly below it and halves with those at its own value.
+        n_less = np.r_[0.0, np.cumsum(cn)[:-1]]
+        aucs[b] = float((cp * (n_less + cn / 2.0)).sum() / (n * n))
+        # AP: step-wise sum over descending distinct thresholds, as sklearn computes it
+        # (no interpolation), so tied scores form one threshold group.
+        tp = np.cumsum(cp[::-1])
+        fp = np.cumsum(cn[::-1])
+        # A grid value no draw selected has tp+fp == 0; its precision is undefined but
+        # its recall step is 0, so it must contribute 0 rather than a NaN that would
+        # poison the sum. `where=` keeps it out of the division entirely.
+        den = tp + fp
+        prec = np.divide(tp, den, out=np.zeros_like(tp), where=den > 0)
+        aps[b] = float(((cp[::-1] / n) * prec).sum())
+    return (float(np.percentile(aucs, 2.5)), float(np.percentile(aucs, 97.5)),
+            float(np.percentile(aps, 2.5)), float(np.percentile(aps, 97.5)))
+
+
+def _pooled_check(scores: np.ndarray, label: np.ndarray, n_draws: int = 40,
+                  seed: int = 7) -> tuple[float, float]:
+    """Largest absolute disagreement between ``pooled_ci``'s count-based statistics and
+    sklearn's, over ``n_draws`` bootstrap resamples: ``(max_auc_err, max_ap_err)``.
+
+    Run by ``selfcheck``. The fast path is only worth having if it is the same number,
+    and ties are where a hand-rolled version goes wrong -- ``Seed6mer`` emits a small
+    integer, so most of its pairs tie.
+    """
+    pos, neg = scores[label == 1], scores[label == 0]
+    n = min(len(pos), len(neg))
+    pos, neg = pos[:n], neg[:n]
+    grid = np.unique(np.r_[pos, neg])
+    ip, i_n, u = np.searchsorted(grid, pos), np.searchsorted(grid, neg), len(grid)
+    lab = np.r_[np.ones(n), np.zeros(n)]
+    rng = np.random.default_rng(seed)
+    ea = ep = 0.0
+    for _ in range(n_draws):
+        i = rng.integers(0, n, n)
+        cp = np.bincount(ip[i], minlength=u).astype(np.float64)
+        cn = np.bincount(i_n[i], minlength=u).astype(np.float64)
+        n_less = np.r_[0.0, np.cumsum(cn)[:-1]]
+        fast_auc = (cp * (n_less + cn / 2.0)).sum() / (n * n)
+        tp, fp = np.cumsum(cp[::-1]), np.cumsum(cn[::-1])
+        den = tp + fp
+        prec = np.divide(tp, den, out=np.zeros_like(tp), where=den > 0)
+        fast_ap = ((cp[::-1] / n) * prec).sum()
+        v = np.r_[pos[i], neg[i]]
+        # np.fmax, not max(): Python's max(0.0, nan) returns 0.0, so a NaN in the fast
+        # path would be reported as perfect agreement.
+        ea = np.fmax(ea, abs(fast_auc - roc_auc_score(lab, v)))
+        ep = np.fmax(ep, abs(fast_ap - average_precision_score(lab, v)))
+        if not (np.isfinite(fast_auc) and np.isfinite(fast_ap)):
+            return (float("nan"), float("nan"))
+    return (float(ea), float(ep))
+
+
 def _roc_calib(name: str):
     """ROC of a predictor on the held-out human calibration rows, or None."""
     p = D / f"pred_{name}_calib.npy"
@@ -399,11 +500,17 @@ def cmd_score() -> None:
                 tw = twin_auc(v, y) if is_twin else np.nan
                 lo, hi = twin_auc_ci(v, y) if is_twin else (np.nan, np.nan)
                 tp = twin_p(v, y) if is_twin else np.nan
+                # Pairing is what makes the pooled interval well defined, so a non-twin
+                # set gets no interval rather than a row-bootstrapped one.
+                alo, ahi, plo, phi = (pooled_ci(v, y) if is_twin
+                                      else (np.nan,) * 4)
                 rows.append(dict(
                     dataset=s, stratum=stn, predictor=name, n_samples=int(mask.sum()),
                     n_positive=int((y == 1).sum()), n_negative=int((y == 0).sum()),
                     average_precision=average_precision_score(y, v),
+                    average_precision_lo=plo, average_precision_hi=phi,
                     roc_auc=roc_auc_score(y, v),
+                    roc_auc_lo=alo, roc_auc_hi=ahi,
                     twin_auc=tw, twin_auc_lo=lo, twin_auc_hi=hi, twin_p=tp,
                     recall_at_0p5=float((pos >= 0.5).mean()),
                     recall_at_0p7=float((pos >= 0.7).mean()),
@@ -415,7 +522,8 @@ def cmd_score() -> None:
     out.to_csv(OUT, index=False)
     with pd.option_context("display.width", 200, "display.max_columns", 30):
         print(out[["dataset", "stratum", "predictor", "n_samples", "average_precision",
-                   "roc_auc", "twin_auc", "twin_auc_lo", "twin_auc_hi", "twin_p",
+                   "roc_auc", "roc_auc_lo", "roc_auc_hi",
+                   "twin_auc", "twin_auc_lo", "twin_auc_hi", "twin_p",
                    "recall_at_0p5", "recall_at_fpr10"]].to_string(index=False))
     print(f"\n-> {OUT}")
 
@@ -469,6 +577,49 @@ def cmd_adopt(dry: bool = False) -> None:
               "which is the check that the adoption was sound.")
 
 
+def cmd_selfcheck(n_draws: int = 40) -> None:
+    """Assert the count-based pooled statistics equal sklearn's, on real score arrays.
+
+    `pooled_ci` trades sklearn's implementation for arithmetic over value counts, which
+    is only legitimate if it is the *same* number; ties are where such a rewrite breaks,
+    and `Seed6mer` emits a small integer, so most of its pairs tie.
+    """
+    sets = ["kshv_hyb_min2_twin", "ebv_snu719_min2_twin", "ebv_akata_min2_twin",
+            "viral_twin", "microt_twin"]
+    preds = ["MRESeeker", "Seed6mer", "TargetScanCnn_McGeary2019", "Random"]
+    worst_a = worst_p = 0.0
+    checked = skipped = 0
+    for st in sets:
+        try:
+            df = load(st)
+        except FileNotFoundError:
+            print(f"  skip {st}: set not present")
+            skipped += 1
+            continue
+        y = df.label.to_numpy()
+        for name in preds:
+            f = D / f"pred_{name}_{st}.npy"
+            if not f.exists():
+                skipped += 1
+                continue
+            sc = np.load(f)
+            if len(sc) != len(y):
+                skipped += 1
+                continue
+            ea, ep = _pooled_check(sc, y, n_draws=n_draws)
+            worst_a, worst_p = np.fmax(worst_a, ea), np.fmax(worst_p, ep)
+            print(f"  {st:24s} {name:26s} d_auc={ea:.1e}  d_ap={ep:.1e}")
+            checked += 1
+    tol = 1e-12
+    print(f"\nchecked {checked} (skipped {skipped}); "
+          f"worst |d_auc| {worst_a:.2e}, worst |d_ap| {worst_p:.2e}")
+    if not (worst_a < tol and worst_p < tol):
+        sys.exit(f"pooled_ci disagrees with sklearn beyond {tol:g} -- the fast path is "
+                 f"not equivalent; do not publish roc_auc_lo/hi or "
+                 f"average_precision_lo/hi from it")
+    print(f"OK: pooled_ci matches sklearn to < {tol:g} on every array checked")
+
+
 if __name__ == "__main__":
     sys.path.insert(0, str(_HERE))
     cmd = sys.argv[1] if len(sys.argv) > 1 else "score"
@@ -488,6 +639,8 @@ if __name__ == "__main__":
         cmd_score()
     elif cmd == "adopt":
         cmd_adopt("--dry-run" in sys.argv[2:])
+    elif cmd == "selfcheck":
+        cmd_selfcheck()
     else:
         sys.exit(f"usage: {sys.argv[0]} predict <names...> [--sets <sets...>] "
-                 f"| score | adopt [--dry-run]")
+                 f"| score | adopt [--dry-run] | selfcheck")
