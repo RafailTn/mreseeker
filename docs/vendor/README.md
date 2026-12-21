@@ -1,20 +1,54 @@
 # Vendored onnxruntime-web 1.31.1
 
-`ort.wasm.min.js` and `ort-wasm-simd-threaded.wasm` are taken unmodified from the npm
-package `onnxruntime-web@1.31.1` (`package/dist/`), MIT licensed, (c) Microsoft
-Corporation. See https://github.com/microsoft/onnxruntime.
+Taken unmodified from the npm package `onnxruntime-web@1.31.1` (`package/dist/`), MIT
+licensed, (c) Microsoft Corporation. See https://github.com/microsoft/onnxruntime.
+`src/webapp/fetch_vendor.sh` re-fetches all three and verifies their checksums.
 
-They are vendored rather than loaded from a CDN because the artifact host's content
-security policy blocks `fetch` to other origins. onnxruntime fetches its `.wasm` binary at
-startup, so a CDN-hosted runtime would load its loader and then fail to load its engine.
-Self-hosting also means the page keeps working offline once the browser has cached it.
+| file | from | size |
+|---|---|---|
+| `ort.wasm.bundle.min.js` | `ort.wasm.bundle.min.mjs` | 76 KB |
+| `ort-wasm-simd-threaded.mjs` | same name | 25 KB |
+| `ort-wasm-simd-threaded.wasm` | same name | 14.8 MB |
 
-`ort.wasm.min.js` is the wasm-backend-only bundle (54 KB) rather than the full `ort.min.js`
-(372 KB): the page has no use for the WebGL or WebGPU backends. The non-JSEP
+## Why self-hosted
+
+The claude.ai artifact host's content security policy blocks `fetch` to other origins, and
+onnxruntime fetches its `.wasm` engine at startup, so a CDN-hosted runtime would load its
+loader and then fail to load its engine. Self-hosting also means the page keeps working
+offline once the browser has cached it.
+
+## Why the bundled ESM, and why renamed to `.js`
+
+`ort.wasm.min.js` — the obvious choice, and the smaller one — does **not** contain the
+WebAssembly loader glue. It resolves it with a dynamic `import()` at startup, and that
+import is resolved against the page rather than against the runtime, so it requests
+`ort-wasm-simd-threaded.mjs` from the *site root* and fails with `no available backend
+found: TypeError: Failed to fetch dynamically imported module`. Setting
+`env.wasm.wasmPaths` to pin only the `.wasm` does not help, because the glue is a separate
+request.
+
+`ort.wasm.bundle.min.mjs` embeds that glue and returns it instead of importing anything.
+It is an ES module, so `scan-worker.js` is started with `{ type: "module" }`.
+
+It is vendored with a `.js` extension because the extension does not change ESM semantics
+but does change the MIME type a host reports, and a module import of a file served as
+`application/octet-stream` is rejected outright. GitHub Pages is only guaranteed to serve
+`.js` as JavaScript.
+
+`ort-wasm-simd-threaded.mjs` is shipped even though the bundle should never import it, and
+is named in `env.wasm.wasmPaths.mjs`: if that fallback path is ever taken, it resolves to a
+real file next to the runtime instead of a 404 at the site root.
+
+## Why the non-JSEP, non-threaded binary
+
 `ort-wasm-simd-threaded.wasm` (14.8 MB) is the smallest of the four binaries in the
-package; `scan-worker.js` sets `numThreads = 1`, so the threading this build supports is
-never engaged, which matters because the artifact frame is not cross-origin isolated and
-`SharedArrayBuffer` is therefore unavailable.
+package; the JSEP build is 29.5 MB and buys WebGPU the page has no use for.
+`scan-worker.js` sets `numThreads = 1`, so the threading this build supports is never
+engaged — which matters because neither GitHub Pages nor the artifact frame is
+cross-origin isolated, leaving `SharedArrayBuffer` unavailable.
 
-To upgrade, replace both files from the same package version and re-run the page's
-self-test, which compares browser scores against `src/cnn/predict_cnn.py`.
+## Upgrading
+
+Replace all three from the same package version, update the checksums in
+`src/webapp/fetch_vendor.sh`, and re-run the page's self-test, which compares browser
+scores against `src/cnn/predict_cnn.py`.

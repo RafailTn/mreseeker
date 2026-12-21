@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch the two onnxruntime-web files the page needs into docs/vendor/.
+# Fetch the three onnxruntime-web files the page needs into docs/vendor/.
 #
 # They are not tracked: 14.8 MB of someone else's compiled binary does not belong in this
 # repo's history, and npm is a fine source for it. Run this once after cloning, before
@@ -11,7 +11,11 @@ set -euo pipefail
 
 VERSION="1.31.1"
 TGZ_SHA="bdccdb9fbb9ab537247c0c734e9b1d2b1b338b4f2a09faa58f0dc1cfa27c312c"
-JS_SHA="b8a78c408c40da65fdc8ba0846f7b2948e92a4c6d6b23cc8e4165e428ad95443"
+# ort.wasm.bundle.min.mjs is vendored as .js: the extension does not change ESM
+# semantics, but GitHub Pages is only guaranteed to serve .js as a JavaScript MIME
+# type, and a module import of a file served as octet-stream is rejected outright.
+BUNDLE_SHA="51bd7168175767324ab0acfcfc4ca94a096a3826e3ebac9ccc4f195eb865f8dd"
+GLUE_SHA="30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3"
 WASM_SHA="4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,15 +33,21 @@ echo "$TGZ_SHA  $WORK/ort.tgz" | sha256sum -c - \
   || { echo "ERROR: tarball checksum mismatch -- refusing to install it." >&2; exit 1; }
 
 tar xzf "$WORK/ort.tgz" -C "$WORK" \
-  package/dist/ort.wasm.min.js \
+  package/dist/ort.wasm.bundle.min.mjs \
+  package/dist/ort-wasm-simd-threaded.mjs \
   package/dist/ort-wasm-simd-threaded.wasm
 
 mkdir -p "$DEST"
-cp "$WORK/package/dist/ort.wasm.min.js" "$WORK/package/dist/ort-wasm-simd-threaded.wasm" "$DEST/"
+cp "$WORK/package/dist/ort.wasm.bundle.min.mjs" "$DEST/ort.wasm.bundle.min.js"
+cp "$WORK/package/dist/ort-wasm-simd-threaded.mjs" \
+   "$WORK/package/dist/ort-wasm-simd-threaded.wasm" "$DEST/"
 
-( cd "$DEST" && printf '%s  %s\n%s  %s\n' \
-    "$JS_SHA" ort.wasm.min.js "$WASM_SHA" ort-wasm-simd-threaded.wasm | sha256sum -c - ) \
+( cd "$DEST" && printf '%s  %s\n%s  %s\n%s  %s\n' \
+    "$BUNDLE_SHA" ort.wasm.bundle.min.js \
+    "$GLUE_SHA"   ort-wasm-simd-threaded.mjs \
+    "$WASM_SHA"   ort-wasm-simd-threaded.wasm | sha256sum -c - ) \
   || { echo "ERROR: extracted files do not match the recorded checksums." >&2; exit 1; }
 
-ls -lh "$DEST"/ort.wasm.min.js "$DEST"/ort-wasm-simd-threaded.wasm
+ls -lh "$DEST"/ort.wasm.bundle.min.js "$DEST"/ort-wasm-simd-threaded.mjs \
+       "$DEST"/ort-wasm-simd-threaded.wasm
 echo "ok"

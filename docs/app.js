@@ -3,7 +3,8 @@
   "use strict";
 
   var $ = function (id) { return document.getElementById(id); };
-  var worker = new Worker("scan-worker.js");
+  // type: "module" -- scan-worker.js imports the onnxruntime ESM bundle.
+  var worker = new Worker("scan-worker.js", { type: "module" });
   var mirnaNames = [], symbols = [], mirnaSet = null, ready = false, lastResult = null;
   var mirnaLoaded = null;      // resolves once data/mirnas.json is parsed
 

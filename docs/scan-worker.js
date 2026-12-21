@@ -9,16 +9,27 @@
  * repo scored with predict_cnn.py and reports the largest disagreement.
  */
 
-importScripts("vendor/ort.wasm.min.js");
+// The BUNDLED ESM build, which embeds the WebAssembly loader glue. The plain
+// ort.wasm.min.js build does not: it resolves the glue with a dynamic import at
+// startup, and that import is relative to the page, not to the runtime, so it asks the
+// site root for ort-wasm-simd-threaded.mjs and dies with "no available backend found"
+// when nothing is there. The bundle returns its embedded copy instead.
+//
+// Belt and braces: the glue is vendored anyway and named in wasmPaths.mjs, so if the
+// embedded path is ever not taken, the fallback import resolves to a real file.
+import * as ort from "./vendor/ort.wasm.bundle.min.js";
 
-// Single-threaded: cross-origin isolation is not available in the artifact frame, so
-// SharedArrayBuffer (and therefore the threaded wasm path) would fail. The explicit
-// object form of wasmPaths pins the exact binary we ship instead of letting onnxruntime
-// derive a filename we may not have.
+// Single-threaded: neither GitHub Pages nor the artifact frame is cross-origin isolated,
+// so SharedArrayBuffer -- and with it the threaded wasm path -- is unavailable. The
+// explicit object form of wasmPaths pins the exact files we ship rather than letting
+// onnxruntime derive names and locations we may not have.
 ort.env.wasm.numThreads = 1;
 ort.env.wasm.simd = true;
 ort.env.wasm.proxy = false;
-ort.env.wasm.wasmPaths = { wasm: "vendor/ort-wasm-simd-threaded.wasm" };
+ort.env.wasm.wasmPaths = {
+  mjs: "vendor/ort-wasm-simd-threaded.mjs",
+  wasm: "vendor/ort-wasm-simd-threaded.wasm",
+};
 ort.env.logLevel = "error";
 
 const WIN = 50;          // model MRE length
