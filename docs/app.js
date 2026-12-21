@@ -4,7 +4,9 @@
 
   var $ = function (id) { return document.getElementById(id); };
   // type: "module" -- scan-worker.js imports the onnxruntime ESM bundle.
-  var worker = new Worker("scan-worker.js", { type: "module" });
+  // The ?v= is a cache-buster: browsers hold on to worker scripts, and a stale worker
+  // reports exactly the same failure as an unfixed one. Bump it when the worker changes.
+  var worker = new Worker("scan-worker.js?v=3", { type: "module" });
   var mirnaNames = [], symbols = [], mirnaSet = null, ready = false, lastResult = null;
   var mirnaLoaded = null;      // resolves once data/mirnas.json is parsed
 

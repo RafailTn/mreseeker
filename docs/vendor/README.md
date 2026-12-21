@@ -35,9 +35,21 @@ but does change the MIME type a host reports, and a module import of a file serv
 `application/octet-stream` is rejected outright. GitHub Pages is only guaranteed to serve
 `.js` as JavaScript.
 
-`ort-wasm-simd-threaded.mjs` is shipped even though the bundle should never import it, and
-is named in `env.wasm.wasmPaths.mjs`: if that fallback path is ever taken, it resolves to a
-real file next to the runtime instead of a 404 at the site root.
+`ort-wasm-simd-threaded.mjs` is shipped even though the bundle should never import it, so
+that the fallback resolves to a real file at the default location beside the runtime.
+
+**Do not name it in `env.wasm.wasmPaths.mjs`.** The loader reads
+
+```js
+let o = io && !(r || t);     // io = the embedded glue, r = wasmPaths.mjs
+if (o) return [void 0, io];
+```
+
+so setting that key switches the embedded copy *off* and takes the dynamic-import branch,
+where the specifier resolves against the bundle's own URL in `vendor/` — turning
+`vendor/ort-wasm-simd-threaded.mjs` into `vendor/vendor/…` and 404ing. Only `wasm` is set,
+and it is built with `new URL("./vendor/…", import.meta.url)` so it is absolute and
+resolved against the worker rather than against whatever page loaded it.
 
 ## Why the non-JSEP, non-threaded binary
 

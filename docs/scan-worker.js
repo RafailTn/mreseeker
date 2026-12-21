@@ -15,8 +15,14 @@
 // site root for ort-wasm-simd-threaded.mjs and dies with "no available backend found"
 // when nothing is there. The bundle returns its embedded copy instead.
 //
-// Belt and braces: the glue is vendored anyway and named in wasmPaths.mjs, so if the
-// embedded path is ever not taken, the fallback import resolves to a real file.
+// Do NOT set env.wasm.wasmPaths.mjs. The loader reads
+//     o = io && !(r || t)        // io = the embedded glue, r = wasmPaths.mjs
+//     if (o) return [void 0, io];
+// so naming an mjs path switches the embedded copy OFF and takes the dynamic-import
+// branch instead -- where the specifier is resolved against the bundle's own URL, i.e.
+// vendor/, turning "vendor/ort-wasm-simd-threaded.mjs" into vendor/vendor/... and 404ing.
+// The glue is still vendored beside the runtime, which is the default location the
+// fallback would compute on its own; it is just never named here.
 import * as ort from "./vendor/ort.wasm.bundle.min.js";
 
 // Single-threaded: neither GitHub Pages nor the artifact frame is cross-origin isolated,
@@ -26,9 +32,10 @@ import * as ort from "./vendor/ort.wasm.bundle.min.js";
 ort.env.wasm.numThreads = 1;
 ort.env.wasm.simd = true;
 ort.env.wasm.proxy = false;
+// Absolute, and resolved against this worker rather than against whatever page loaded
+// it, so the engine is found whether the page sits at the site root or in a subpath.
 ort.env.wasm.wasmPaths = {
-  mjs: "vendor/ort-wasm-simd-threaded.mjs",
-  wasm: "vendor/ort-wasm-simd-threaded.wasm",
+  wasm: new URL("./vendor/ort-wasm-simd-threaded.wasm", import.meta.url).href,
 };
 ort.env.logLevel = "error";
 
