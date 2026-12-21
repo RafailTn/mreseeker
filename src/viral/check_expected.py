@@ -53,7 +53,13 @@ RESULT = ROOT / "results" / "viral_evaluation.csv"
 REPORTED = ["viral_evaluation.csv", "viral_genelevel.csv", "viral_microt_recall.csv",
             "viral_microt_fpr_sweep.csv", "viral_froc_utr3.csv",
             "viral_froc_ladder_utr3.csv", "viral_froc_curve_utr3.csv",
-            "viral_froc_subsets_utr3.csv"]
+            "viral_froc_subsets_utr3.csv",
+            # All three arms, unlike the families above, which are pinned on KSHV only.
+            # This is the table Figure 4 is drawn from, and the one that silently went
+            # short of two predictors because nothing here was watching it.
+            "viral_froc_yield_utr3.csv",
+            "viral_froc_yield_ebv_snu719_min2_utr3.csv",
+            "viral_froc_yield_ebv_akata_min2_utr3.csv"]
 KEY = ["dataset", "stratum", "predictor"]
 METRICS = ["n_samples", "n_positive", "n_negative", "average_precision", "roc_auc",
            "twin_auc", "twin_p", "recall_at_0p5", "recall_at_0p7", "recall_at_youden",

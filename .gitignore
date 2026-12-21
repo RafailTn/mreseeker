@@ -68,6 +68,13 @@ errors/
 !results/viral_froc_ladder_ebv_snu719_min2_utr3.csv
 !results/viral_froc_ebv_akata_min2_utr3.csv
 !results/viral_froc_curve_ebv_akata_min2_utr3.csv
+# Yield tables (predicted sites per miRNA at every point of the curve), the input to
+# Figure 4. Written by `froc_scan.py score` beside the curve since 2026-12-21; before
+# that a separate script wrote them, and because they were neither tracked nor pinned
+# two of the five predictors were missing from them for days without anything noticing.
+!results/viral_froc_yield_utr3.csv
+!results/viral_froc_yield_ebv_snu719_min2_utr3.csv
+!results/viral_froc_yield_ebv_akata_min2_utr3.csv
 # Frozen-backbone probe and KSHV->EBV transfer arm (src/viral/finetune.py).
 !results/viral_probe.csv
 # The viral benchmark's findings write-up (results/* is ignored, so unignore the dir first).
