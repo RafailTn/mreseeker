@@ -1,4 +1,4 @@
-# `src/webapp/` — the in-browser target scan
+# `src/webapp/` — the in-browser 3'UTR scan
 
 Build scripts for the page deployed at **https://rafailtn.github.io/mreseeker/**. The page
 itself is `docs/`, which is what GitHub Pages serves; this directory only builds into it.
