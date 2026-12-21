@@ -11,8 +11,9 @@ Three things are checked, because the first two alone let a wrong number reach a
    way and the rest were checked for *presence* alone, so a changed FROC or gene-level
    number moved silently.
 3. **Prose tables against those CSVs** -- the headline tables in
-   ``results/viral/README.md`` and ``results/viral/paper_el.md`` are parsed out of the
-   markdown and compared with the CSV they are supposed to report (``TABLES`` below).
+   ``results/viral/README.md`` are parsed out of the markdown and compared with the CSV
+   they are supposed to report (``TABLES`` below). No manuscript is covered: the Greek
+   draft was deleted, and the English one is a .docx this parser cannot read.
 
 Check 3 exists because 1 and 2 compare the pipeline with *itself*: they pin a rebuild
 against a frozen snapshot, and say nothing about whether the tables a reader sees were
@@ -64,8 +65,9 @@ sys.path.insert(0, str(HERE))
 from eval_viral import SETS  # noqa: E402
 
 # --- check 3: the tables a reader actually sees -------------------------------
-# Markdown column label -> CSV stratum. Both documents are covered, so the Greek draft
-# is held to the same CSV as the English one.
+# Markdown column label -> CSV stratum. The Greek draft (results/viral/paper_el.md) was
+# dropped along with its three table checks; its labels are kept here because they cost
+# nothing and the .docx built from it is still on disk.
 STRATA = {
     "all": "all", "3'UTR": "region_3UTR", "CDS": "region_CDS",
     "seed-free": "seed_free", "seed-novel": "seed_novel", "seed-shared": "seed_shared",
@@ -77,18 +79,17 @@ STRATA = {
 PREDICTORS = {"MRESeeker": "MRESeeker", "TargetScanCnn": "TargetScanCnn_McGeary2019",
               "Seed6mer": "Seed6mer", "Random": "Random"}
 # (document, the line the table follows, CSV, metric column, dataset, what the count
-# column holds). ``n_unit`` is declared per table because the two documents disagree:
-# R1a's "n pairs" column holds set *rows* (2x the pairs) while the draft halves them.
-# Declaring it is what keeps that difference checked rather than merely known.
+# column holds). ``n_unit`` is declared per table because documents can disagree: R1a's
+# "n pairs" column holds set *rows* (2x the pairs). Declaring it is what keeps such a
+# difference checked rather than merely known.
+#
+# Only results/viral/README.md is covered. The Greek draft's three tables were removed
+# with the draft itself; the English manuscript is a .docx, which this markdown parser
+# cannot read, so **no manuscript table is checked here**. Do not read an OK from this
+# script as "every published number is pinned" until that gap is closed.
 TABLES = [
     dict(doc="results/viral/README.md", after="#### R1a", csv="viral_evaluation.csv",
          metric="twin_auc", dataset="kshv_hyb_min2_twin", n_unit="rows"),
-    dict(doc="results/viral/paper_el.md", after="### 3.1", csv="viral_evaluation.csv",
-         metric="twin_auc", dataset="kshv_hyb_min2_twin", n_unit="pairs"),
-    dict(doc="results/viral/paper_el.md", after="### 3.2", csv="viral_evaluation.csv",
-         metric="twin_auc", dataset="microt_twin", n_unit="pairs"),
-    dict(doc="results/viral/paper_el.md", after="### 3.3", csv="viral_genelevel.csv",
-         metric="roc_auc", dataset="genelevel", n_unit="pairs"),
 ]
 
 
@@ -147,8 +148,8 @@ def check_tables(tol: float = 5e-4) -> int:
         doc = ROOT / spec["doc"]
         src = ROOT / "results" / spec["csv"]
         if not doc.exists():
-            # Not a failure: paper_el.md is deliberately outside the repository
-            # (.gitignore), so a clone has only the README table to check. A document
+            # Not a failure: a document may be deliberately outside the repository
+            # (.gitignore), so a clone has only the tracked ones to check. A document
             # that *is* present is always checked.
             print(f"table  {spec['doc']:30} {spec['after']:9} absent -- skipped")
             continue

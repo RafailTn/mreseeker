@@ -73,11 +73,10 @@ errors/
 # The viral benchmark's findings write-up (results/* is ignored, so unignore the dir first).
 !results/viral/
 !results/viral/README.md
-# Greek-language manuscript draft of the viral arm: the .docx is the deliverable, the
-# markdown it was built from stays on disk untracked.
+# Greek-language manuscript draft of the viral arm. The markdown it was built from was
+# deleted on 2026-12-21; the .docx is kept as the record of it.
 !results/viral/paper_el.docx
 !results/viral/froc_subsets_*.md
-results/viral/paper_el.md
 # The panels' input tables (built outside this branch) and their prediction files.
 data/mirbench_orig
 

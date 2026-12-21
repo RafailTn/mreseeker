@@ -9,7 +9,6 @@ Then the existing machinery picks it up unchanged, because `froc_scan.py score`
 discovers predictors by globbing `scores_*.npy`:
 
     python3 src/viral/froc_scan.py score --arm utr3
-    python3 src/viral/froc_yield.py --dataset kshv_hyb_min2 --arm utr3
 
 What this is, and why it is not `TargetScanCnn_McGeary2019`
 ----------------------------------------------------------

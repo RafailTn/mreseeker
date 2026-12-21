@@ -515,17 +515,22 @@ def centre_array(ix) -> np.ndarray:
 
 def evaluate(s: np.ndarray, thr: float, blk_start: np.ndarray,
              is_pos: np.ndarray, pos_rows: list[np.ndarray]):
-    """(false-call runs, per-positive found flags) at threshold *thr*.
+    """(false-call runs, per-positive found flags, passing windows, all calls) at *thr*.
 
     Fully vectorised: a run begins at a passing row that is either preceded by a
     non-passing row or is the first row of its block. ``reduceat`` between consecutive
     run starts then asks whether each run touches a positive row --- trailing
     non-passing rows in the span contribute 0 because the operand is masked by
     ``passing``.
+
+    ``len(starts)`` is every call the threshold makes, hit or miss, which is the x axis
+    of a yield plot. It used to be computed here and dropped, so the yield table had to
+    be recounted by a separate script -- and a predictor nobody remembered to re-run
+    silently stayed missing from it. It is returned instead, at no cost.
     """
     p = s >= thr
     if not p.any():
-        return 0, np.zeros(len(pos_rows), dtype=bool), 0
+        return 0, np.zeros(len(pos_rows), dtype=bool), 0, 0
     prev = np.empty_like(p)
     prev[0] = False
     prev[1:] = p[:-1]
@@ -534,11 +539,11 @@ def evaluate(s: np.ndarray, thr: float, blk_start: np.ndarray,
     hit_run = np.maximum.reduceat(touch, starts) > 0
     fc = int((~hit_run).sum())
     found = np.array([bool(p[r].any()) for r in pos_rows])
-    return fc, found, int(p.sum())
+    return fc, found, int(p.sum()), len(starts)
 
 
 def sweep(s, blk_start, is_pos, pos_rows, n_grid=N_GRID):
-    """The whole FROC curve: (threshold, false calls, recall, found flags) per grid point.
+    """The FROC curve: (threshold, false calls, recall, found flags, call rate, calls).
 
     A grid over score *quantiles* rather than over the score range, so the points land
     where the scores actually are. Sweeping beats bisecting per budget: one pass yields
@@ -563,9 +568,9 @@ def sweep(s, blk_start, is_pos, pos_rows, n_grid=N_GRID):
     rows = []
     n_valid = int(np.isfinite(s).sum())
     for thr in qs[::-1]:
-        fc, found, n_pass = evaluate(s, float(thr), blk_start, is_pos, pos_rows)
+        fc, found, n_pass, calls = evaluate(s, float(thr), blk_start, is_pos, pos_rows)
         rows.append((float(thr), fc, float(found.mean()), found,
-                     n_pass / max(n_valid, 1)))
+                     n_pass / max(n_valid, 1), calls))
     return rows
 
 
@@ -579,6 +584,7 @@ def cmd_score(arm: str, names: list[str] | None) -> None:
                  f"re-run `predict`, or `adopt` if the scores predate the fingerprints")
     valid = np.load(vf)
     mb = ix["bp"] / 1e6
+    n_mir = len(ix["mirnas"])
     pos_rows = ix["pos_rows"]
     is_pos = np.zeros(ix["n_rows"], dtype=bool)
     for r in pos_rows:
@@ -592,7 +598,7 @@ def cmd_score(arm: str, names: list[str] | None) -> None:
     print(f"arm {arm}: {P:,} positives mapped to scanned windows"
           f"{f' ({dropped} fell outside the scanned union)' if dropped else ''}; "
           f"{ix['n_rows']:,} rows over {mb:.2f} Mb\n")
-    curves, recs = [], []
+    curves, recs, yields = [], [], []
     for n in have:
         sf = out / f"scores_{n}.npy"
         st = cachekey.state(sf, key)
@@ -603,13 +609,21 @@ def cmd_score(arm: str, names: list[str] | None) -> None:
         s = np.load(sf)
         s = np.where(valid & np.isfinite(s), s, -np.inf)
         pts = sweep(s, blk_start, is_pos, pos_rows)
-        for thr, fc, rec, _, cr in pts:
+        for thr, fc, rec, _, cr, calls in pts:
             hit = int(round(rec * P))
             curves.append(dict(arm=arm, predictor=n, threshold=thr, false_calls=fc,
                                false_calls_per_mb=fc / mb, fp_per_positive=fc / P,
                                call_rate=cr, recall=rec, found=hit,
                                precision=hit / (hit + fc) if hit + fc else 0.0,
                                fp_per_hit=fc / hit if hit else float("nan")))
+            # The yield table, written here rather than recounted afterwards. `found` is
+            # observed sites and `calls` is merged runs, so `found + false_calls` is not
+            # `calls`: one run can cover several sites. Keeping the two apart is the
+            # whole point of the column -- see src/viral/froc_yield.py.
+            yields.append(dict(arm=arm, predictor=n, threshold=thr, calls=calls,
+                               calls_per_mirna=calls / n_mir, false_calls=fc, found=hit,
+                               positives=P, recall=hit / P,
+                               sites_per_call=hit / calls if calls else float("nan")))
         for r in FP_RATIOS:
             tgt = r * P
             # Read the operating point as the *upper envelope*: the best recall any
@@ -623,7 +637,7 @@ def cmd_score(arm: str, names: list[str] | None) -> None:
             ok = [t for t in pts if t[1] <= tgt and t[4] <= MAX_CALL_RATE]
             if not ok:
                 ok = [min(pts, key=lambda t: t[1])]
-            thr, fc, rec, found, cr = max(ok, key=lambda t: t[2])
+            thr, fc, rec, found, cr, calls = max(ok, key=lambda t: t[2])
             ff = out / f"found_{n}_{r:g}.npy"
             cachekey.drop(ff)
             np.save(ff, found)
@@ -643,7 +657,10 @@ def cmd_score(arm: str, names: list[str] | None) -> None:
     pd.DataFrame(curves).to_csv(ROOT / "results" / f"viral_froc_curve_{tag(arm)}.csv",
                                 index=False)
     pd.DataFrame(recs).to_csv(ROOT / "results" / f"viral_froc_{tag(arm)}.csv", index=False)
-    print(f"\n-> results/viral_froc_{tag(arm)}.csv  +  viral_froc_curve_{tag(arm)}.csv")
+    pd.DataFrame(yields).to_csv(ROOT / "results" / f"viral_froc_yield_{tag(arm)}.csv",
+                                index=False)
+    print(f"\n-> results/viral_froc_{tag(arm)}.csv  +  viral_froc_curve_{tag(arm)}.csv"
+          f"  +  viral_froc_yield_{tag(arm)}.csv")
 
 
 # ---------------------------------------------------------------------- ladder
