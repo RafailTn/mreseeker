@@ -108,3 +108,9 @@ permutation_importance.tsv
 # twice; scan-worker.js reaches for them only when the raw file fails its check.
 docs/data/utr3.b64.txt
 docs/mreseeker.onnx.b64.txt
+
+# The desktop-binaries workflow is held back from the remote for now: pushing a
+# file under .github/workflows/ needs a token carrying the `workflow` scope.
+# The file stays on disk; untrack it here until the token is sorted, then drop
+# these two lines and `git add -f` it.
+.github/workflows/desktop.yml

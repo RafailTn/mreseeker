@@ -129,7 +129,6 @@
     var gene = $("gene").value.trim();
     if (!gene) { status("Enter a gene.", true); $("gene").focus(); return; }
     $("run").disabled = true;
-    $("selftest").disabled = true;
     status("Scoring windows\u2026");
     bar(0);
     worker.postMessage({
@@ -143,6 +142,9 @@
 
   function fmt(x, n) { return x.toFixed(n === undefined ? 3 : n); }
 
+  /** Canonical seed classes keep the emphasised pill; seedless/centered/3' do not. */
+  function canonical(label) { return /(^|\.)\d?mer|offset6mer/.test(String(label)); }
+
   function renderSummary(r) {
     $("resulthead").textContent = r.mirna.name + " \u00d7 " + r.gene.symbol;
     var above = 0;
@@ -154,13 +156,11 @@
     html += tile("Peaks reported", String(r.hits.length));
     html += tile("Windows scored", String(r.probs.length));
     html += tile("3\u2032UTR length", r.gene.length + " nt");
-    html += tile("Seed matches", String(r.nSeedSites));
     html += "</div>";
     html += '<p class="note" style="margin-top:12px">' +
       r.gene.symbol + " \u00b7 " + r.gene.ensg + " \u00b7 " + r.gene.enst +
       " (MANE Select) \u00b7 " + r.gene.chrom + r.gene.strand +
-      " \u00b7 miRNA " + r.mirna.seq + " \u00b7 seed match sought: <code>" +
-      r.mirna.seed + "</code>" +
+      " \u00b7 miRNA " + r.mirna.seq +
       " \u00b7 " + above + " of " + r.probs.length + " windows at or above " +
       fmt(r.threshold, 2) + " \u00b7 scored in " + Math.round(r.ms) + " ms</p>";
     $("summary").innerHTML = html;
@@ -249,31 +249,37 @@
     r.hits.forEach(function (hit, k) {
       var tr = document.createElement("tr");
 
-      var seqHtml;
-      if (hit.seedLo >= 0) {
-        seqHtml = esc(hit.seq.slice(0, hit.seedLo)) + "<mark>" +
-          esc(hit.seq.slice(hit.seedLo, hit.seedHi)) + "</mark>" +
-          esc(hit.seq.slice(hit.seedHi));
-      } else {
-        seqHtml = esc(hit.seq);
+      // Colour each target base by how it pairs in the decoded duplex, rather than
+      // underlining one seed span: the duplex can be discontiguous (bulges) and can
+      // reach the 3' supplementary region, neither of which a span can show.
+      var seqHtml = "", cls = { 1: "", 2: " class=\"gu\"", 3: " class=\"mm\"" };
+      for (var b = 0; b < hit.seq.length; b++) {
+        var mk = hit.marks[b];
+        seqHtml += mk ? "<mark" + cls[mk] + ">" + esc(hit.seq[b]) + "</mark>"
+                      : esc(hit.seq[b]);
       }
+
+      var bp = hit.nWC + hit.nGU;
+      var detail = hit.nGU ? hit.nWC + " WC + " + hit.nGU + " G\u00b7U" : String(hit.nWC);
+      if (hit.nBulge) detail += ", " + hit.nBulge + " bulged";
 
       tr.innerHTML =
         '<td class="num">' + (k + 1) + "</td>" +
         '<td class="num">' + hit.start + "\u2013" + (hit.start + 50) + "</td>" +
         '<td class="num">' + fmt(hit.prob) + "</td>" +
-        "<td>" + (hit.seed === "none"
-          ? '<span class="pill none">none</span>'
-          : '<span class="pill site">' + hit.seed + "</span>") + "</td>" +
+        "<td>" + '<span class="pill ' + (canonical(hit.duplex) ? "site" : "none") + '">' +
+          esc(hit.duplex) + "</span></td>" +
+        '<td class="num" title="' + esc(detail) + '">' + bp + "</td>" +
         '<td class="seqcell">' + seqHtml + "</td>";
       tb.appendChild(tr);
     });
 
-    var noSeed = r.hits.filter(function (h) { return h.seed === "none"; }).length;
+    var nonCanon = r.hits.filter(function (h) { return !canonical(h.duplex); }).length;
     $("hitsnote").textContent = r.hits.length
-      ? "Local maxima at or above " + fmt(r.threshold, 2) +
-        ", no two within 25 nt. " + noSeed + " of " + r.hits.length +
-        " carry no canonical seed match; the highlight marks the matched bases."
+      ? "Local maxima at or above " + fmt(r.threshold, 2) + ", no two within 25 nt. " +
+        nonCanon + " of " + r.hits.length + " have no canonical seed helix. " +
+        "Pairing is decoded from the sequence pair, not from the model: it says how these " +
+        "two strands can pair, not which bases the network used."
       : "No window reached " + fmt(r.threshold, 2) + ". Lower the cut to see the ranking anyway.";
 
     exportRows(r);
@@ -290,7 +296,8 @@
         "#": String(k + 1),
         "Start": hit.start + "-" + (hit.start + 50),
         "Score": fmt(hit.prob),
-        "Seed match": hit.seed,
+        "Pairing": hit.duplex,
+        "bp": String(hit.nWC + hit.nGU),
         "Window": hit.seq,
       };
     });
@@ -300,30 +307,6 @@
   addEventListener("claude:export", function (e) {
     if (window.__exportRows) e.detail.setRows("#hits", window.__exportRows);
   });
-
-  /* -------------------------------------------------------------- self-test */
-
-  function renderSelftest(d) {
-    var html = '<div class="tablewrap"><table class="selftest"><thead><tr>' +
-      "<th>Pair</th><th>Windows</th><th>Max difference</th><th></th>" +
-      "</tr></thead><tbody>";
-    d.rows.forEach(function (row) {
-      if (row.status === "skipped") {
-        html += "<tr><td>" + esc(row.pair) + '</td><td colspan="3">skipped: ' +
-          esc(row.detail) + "</td></tr>";
-        return;
-      }
-      html += "<tr><td>" + esc(row.pair) + "</td><td>" + row.n + "</td><td>" +
-        row.maxDiff.toExponential(1) + '</td><td class="' +
-        (row.status === "pass" ? "pass" : "fail") + '">' + row.status + "</td></tr>";
-    });
-    html += "</tbody></table></div>";
-    html += '<p class="note" style="margin-top:10px">Largest disagreement with <code>' +
-      esc(d.source) + "</code> across every window: <strong>" +
-      d.worst.toExponential(1) + "</strong>. Anything under 1e-4 means the browser " +
-      "reproduces the Python pipeline; float32 rounding alone lands near 1e-7.</p>";
-    $("selftestout").innerHTML = html;
-  }
 
   /* ---------------------------------------------------------------- wiring */
 
@@ -342,7 +325,6 @@
         esc(m.transcriptSet) + " 3\u2032UTRs, hg38/" + esc(m.annotation.replace(/\.gtf\.gz$/, "")) +
         ") \u00b7 " + m.nMirnas.toLocaleString() + " mature miRNAs \u00b7 model runs in this browser";
       $("run").disabled = false;
-      $("selftest").disabled = !m.hasExpected;
       status("Ready.");
       bar(0);
       mirnaLoaded.then(function () {
@@ -362,22 +344,11 @@
       status("Scored " + m.probs.length + " windows in " + Math.round(m.ms) + " ms.");
       bar(1);
       $("run").disabled = false;
-      $("selftest").disabled = false;
-
-    } else if (m.type === "selftest") {
-      renderSelftest(m);
-      status(m.worst < 1e-4
-        ? "Self-test passed: matches Python to " + m.worst.toExponential(1) + "."
-        : "Self-test FAILED: worst gap " + m.worst.toExponential(1) + ".",
-        !(m.worst < 1e-4));
-      $("run").disabled = false;
-      $("selftest").disabled = false;
 
     } else if (m.type === "error") {
       status(m.message, true);
       bar(0);
       $("run").disabled = !ready;
-      $("selftest").disabled = !ready;
     }
   };
 
@@ -386,13 +357,6 @@
   };
 
   $("run").addEventListener("click", run);
-  $("selftest").addEventListener("click", function () {
-    $("selftest").disabled = true;
-    $("run").disabled = true;
-    $("selftestout").innerHTML = "";
-    status("Running the self-test\u2026");
-    worker.postMessage({ type: "selftest" });
-  });
 
   $("stride").addEventListener("input", function () {
     $("strideval").textContent = $("stride").value + " nt";
@@ -409,9 +373,14 @@
       "# miRNA " + lastResult.mirna.seq + ", stride " + lastResult.stride +
       " nt, cut " + lastResult.threshold.toFixed(2),
       "# score ranks windows; it is not a probability that the site is functional",
-      ["rank", "utr_start", "utr_end", "score", "seed_match", "window_seq"].join("\t")];
+      "# pairing is decoded from the sequence pair (duplex_decode.py, lambda=0), not from",
+      "# the model's attribution; pair_lo/pair_hi are 0-based offsets within the window",
+      ["rank", "utr_start", "utr_end", "score", "pairing", "wc", "gu", "mm", "bulged",
+       "seed_paired", "pair_lo", "pair_hi", "window_seq"].join("\t")];
     lastResult.hits.forEach(function (h, k) {
-      lines.push([k + 1, h.start, h.start + 50, h.prob.toFixed(4), h.seed, h.seq].join("\t"));
+      lines.push([k + 1, h.start, h.start + 50, h.prob.toFixed(4), h.duplex,
+                  h.nWC, h.nGU, h.nMM, h.nBulge, h.seedPaired,
+                  h.pairLo, h.pairHi, h.seq].join("\t"));
     });
     var text = lines.join("\n");
     navigator.clipboard.writeText(text).then(function () {

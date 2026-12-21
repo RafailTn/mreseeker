@@ -55,7 +55,7 @@ Manakov et al. (2022).
 
 Pick a miRNA (miRBase name or a pasted mature sequence) and a gene (symbol, Ensembl gene,
 or MANE transcript id). The page tiles that gene's 3'UTR into 50-nt windows, scores every
-one, and lists the peaks with their canonical seed match. The model runs in the browser
+one, and lists the peaks with the miRNA/target duplex decoded for each. The model runs in the browser
 through onnxruntime-web, so no sequence and no query leaves the machine.
 
 It ships the MANE Select 3'UTR of 18,604 human genes (2-bit packed, 8.5 MB) and the
@@ -64,8 +64,13 @@ and is then cached; a typical 3'UTR scores in well under a second.
 
 Scores **rank windows within one scan**; they are not probabilities that a site is
 functional, and a long 3'UTR wins on best-window score for reasons unrelated to binding.
-The page says so, and its **Run self-test** button re-scores 592 windows that
-`src/cnn/predict_cnn.py` scored in Python and reports the largest disagreement.
+The page says so. Its scores reproduce `src/cnn/predict_cnn.py` to 6e-07 across 592
+windows, checked before release by the harness described in `src/webapp/`.
+
+Prefer a download? `src/desktop/` builds a single-file executable for Windows, macOS and
+Linux that serves the same page locally and opens it in your browser; releases are tagged
+`desktop-v*`. The binaries are unsigned, so macOS and Windows will both warn — the link
+above needs no download at all.
 
 Source and build steps: `src/webapp/`. The deployed site is `docs/`.
 
@@ -189,6 +194,7 @@ src/eqtl_analysis/    GTEx eQTL scoring with the CNN
 src/figures/          README benchmark panel (+ poster_style.py palette)
 src/viral/            viral-miRNA benchmark: qCLASH hybrids, microT-CNN's own set, TarBase v9
 src/webapp/           build scripts for the browser app (ONNX export, 3'UTR database)
+src/desktop/          downloadable executables: launcher + PyInstaller spec
 docs/                 the deployed browser app, served by GitHub Pages
 cnn_checkpoints/      shipped CNN checkpoint
 data/                 eQTL fragment tables and the CNN-TP pair sets

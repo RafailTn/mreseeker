@@ -23,9 +23,67 @@ The cost is 18,604 genes instead of 19,467, and no isoform choice.
 
 **No seed-only mode.** The CNN consumes the full mature miRNA across a 30-slot input; a
 7-mer seed would leave 23 positions as padding and the score would mean nothing. The page
-therefore takes a miRNA, and reports canonical seed matches (ported from
-`src/viral/sites.py`) as a separate, clearly-labelled column so a reader can see whether a
-high score rests on a seed or not.
+therefore takes a miRNA.
+
+## Pairing instead of a seed string match
+
+Each reported peak carries a decoded duplex -- which miRNA base pairs with which target
+base -- in place of the canonical seed match (`src/viral/sites.py`) the column used to
+show. `docs/duplex.js` is a port of `src/training/cnn/duplex_decode.py`: a local
+alignment along the anti-diagonal of the pairing matrix, with affine gaps, scoring
+G.C > A.U > G.U and charging for mismatches.
+
+A seed match answers one yes/no question: does a 6-to-8-mer of the reverse-complemented
+seed occur in this window? It cannot show a G.U wobble, a bulged base, a mismatch inside
+an otherwise good helix, or 3' supplementary pairing -- and it reports "none" for every
+site that works by any of those. The published hcmv-miR-UL112-3p site in the MICB 3'UTR
+is the case in point: string match `none`, decoded duplex `centered`, 19 Watson-Crick
+pairs, 5 of 7 seed positions paired.
+
+**It is decoded at `lam = 0`: sequence and chemistry only, with no model attribution.**
+That is a deliberate retreat from what the decoder can do, and the reason is measured.
+
+`decode_duplex` can be steered by an attribution map over the pairing matrix, which is
+what makes it an explanation of a prediction rather than a pairing guess. The repo gets
+that map from Integrated Gradients, which needs gradients; onnxruntime-web has no
+autograd, so the only in-browser option is forward-only per-cell occlusion -- about 1500
+extra forward passes per window, which is affordable. The question is whether it is
+faithful. `eval_attribution.py` compares the two over 88 windows, stratified by seed
+class:
+
+| seed class | n | Pearson(IG, occlusion) | identical duplex | same label |
+|---|---|---|---|---|
+| 8mer | 3 | 0.965 | 66.7% | 100% |
+| 7mer-m8 | 7 | 0.968 | 85.7% | 100% |
+| 7mer-A1 | 10 | 0.968 | 90.0% | 100% |
+| 6mer | 8 | 0.968 | 87.5% | 87.5% |
+| none | 60 | 0.773 | 58.3% | 66.7% |
+| **overall** | **88** | **0.835** (min 0.51) | **67.0%** | **76.1%** |
+
+Occlusion tracks IG on canonical seed sites and comes apart on seed-less ones -- exactly
+the windows where an explanation would carry the most weight, and, per this project's own
+earlier analyses, where label artifacts concentrate. A decoded helix drawn on screen
+invites far more trust than 67% agreement supports, so the page does not claim the duplex
+is the model's reasoning. It says what it is: how these two strands can pair.
+
+Attribution is not cosmetic here -- the IG duplex differs from the `lam = 0` duplex on 58%
+of windows -- so this is a real loss, not a free simplification. If a faithful in-browser
+attribution becomes available (a gradient-capable runtime, or an exported backward pass),
+the decode is already exact and only the map would need swapping.
+
+**The port is checked, not assumed.** `duplex_parity.py` dumps reference duplexes from the
+Python for ~1000 (miRNA, window, attribution, lambda) combinations, including degenerate
+sequences and random maps that drive the bulge and tie-break branches hard;
+`duplex_parity.mjs` re-decodes them with `docs/duplex.js` and exits non-zero on any
+difference. Current status: **0 mismatches in decode and in binding-type label.**
+
+```sh
+python3 src/webapp/duplex_parity.py /tmp/cases.json && node src/webapp/duplex_parity.mjs /tmp/cases.json
+```
+
+One deliberate divergence: `duplex_decode.render_duplex` raises `IndexError` on a sequence
+whose padding is not trailing (a leading or interior `N`), which a pasted sequence can
+produce. `docs/duplex.js` renders index 4 as `N`. The decode is unaffected either way.
 
 ## Deploying it
 
@@ -82,11 +140,18 @@ names, and look no different.
 
 So `make_expected.py` scores seven (miRNA, gene) pairs, 592 windows, through
 `src/cnn/predict_cnn.py:score_dataframe` -- the same function the command line uses -- and
-writes every probability to `public/data/expected.json`. The page's **Run self-test**
-button re-scores those windows in the browser from the packed database and reports the
-largest disagreement. Float32 rounding alone lands near 1e-7; the test fails above 1e-4.
-`build_utr_db.py` separately asserts that every packed 3'UTR round-trips byte-for-byte
-against the genome.
+writes every probability to `docs/data/expected.json`. `scan-worker.js` re-scores those
+windows from the packed database on a `{ type: "selftest" }` message and reports the
+largest disagreement. Float32 rounding alone lands near 1e-7; it fails above 1e-4. The
+last run was 5.87e-07. `build_utr_db.py` separately asserts that every packed 3'UTR
+round-trips byte-for-byte against the genome.
+
+The check is **not exposed in the UI** -- asking a biologist to audit the build is not a
+feature. It is driven from a harness instead: serve `docs/`, then import `scan-worker.js`
+under Node with `self`, `postMessage`, `atob` and a base-URL-prefixing `fetch` defined,
+post it `{ type: "load" }` and then `{ type: "selftest" }`, and read the `selftest`
+message back. That exercises the real worker, the real ONNX graph and the real packed
+database -- run it before publishing a rebuilt `docs/`.
 
 ## Layout
 

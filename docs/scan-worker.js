@@ -4,7 +4,7 @@
  *   unpack2bit  <- src/webapp/build_utr_db.py:pack2bit
  *   tile        <- src/viral/eval_transcript.py:tile
  *   encode      <- src/training/cnn/cnn_branches_mreseeker.py:_encode_seqs
- *   seedSites   <- src/viral/sites.py:sites
+ *   decodeDuplex <- src/training/cnn/duplex_decode.py (in duplex.js)
  * Change any of them and run the page's self-test, which scores the same pairs the
  * repo scored with predict_cnn.py and reports the largest disagreement.
  */
@@ -24,6 +24,8 @@
 // The glue is still vendored beside the runtime, which is the default location the
 // fallback would compute on its own; it is just never named here.
 import * as ort from "./vendor/ort.wasm.bundle.min.js";
+import { decodeDuplex, classifyDuplex, KIND_WC, KIND_GU, KIND_MM, KIND_BULGE }
+  from "./duplex.js";
 
 // Single-threaded: neither GitHub Pages nor the artifact frame is cross-origin isolated,
 // so SharedArrayBuffer -- and with it the threaded wasm path -- is unavailable. The
@@ -249,34 +251,57 @@ async function scoreWindows(mirnaSeq, seq, starts, onProgress) {
   return probs;
 }
 
-/* --------------------------------------------------------------- seed sites */
+/* ------------------------------------------------------------------- duplex
+ *
+ * Replaces the canonical-seed string match that used to label each hit. Instead of asking
+ * whether a 6-to-8-mer of the reverse-complemented seed occurs in the window, this decodes
+ * the actual duplex -- which miRNA base pairs with which target base, including G.U
+ * wobbles, mismatches inside a helix, bulges, and 3' supplementary pairing that a seed
+ * match cannot represent at all.
+ *
+ * Decoded at lam = 0: sequence and chemistry only, with no model attribution. The
+ * attribution a browser can compute (forward-only per-cell occlusion) does not reproduce
+ * the Python Integrated Gradients duplex closely enough to call it the model's own
+ * explanation -- 67% identical overall, 58% on seed-less windows. So this is a pairing
+ * prediction for the sequence pair, NOT a readout of what the network attended to, and the
+ * UI must not imply otherwise. See src/webapp/README.md.
+ *
+ * The decode is exact against src/training/cnn/duplex_decode.py (see duplex.js).
+ */
 
-const RC = { A: "T", C: "G", G: "C", T: "A", N: "N" };
-const dna = (s) => String(s).toUpperCase().replace(/U/g, "T");
-function rc(s) { let o = ""; for (let i = s.length - 1; i >= 0; i--) o += RC[s[i]] || "N"; return o; }
-const SITE_W = { "8mer": 3.0, "7mer-m8": 2.0, "7mer-A1": 1.5, "6mer": 0.5 };
+/** Decode one window's duplex and summarise it for the table. */
+function duplexFor(mirnaSeq, windowSeq) {
+  const mIdx = new Int32Array(MAX_MIRNA);
+  const tIdx = new Int32Array(WIN);
+  encodeInto(mIdx, 0, mirnaSeq, MAX_MIRNA);
+  encodeInto(tIdx, 0, windowSeq, WIN);
 
-/** Canonical seed sites of miRNA m in target t. Port of src/viral/sites.py:sites. */
-function seedSites(t, m) {
-  t = dna(t); m = dna(m);
-  if (m.length < 8) return [];
-  const k6 = rc(m.slice(1, 7)), p8 = rc(m[7]);
-  const out = [];
-  let j = t.indexOf(k6);
-  while (j >= 0) {
-    const m8 = j > 0 && t[j - 1] === p8;
-    const a1 = j + 6 < t.length && t[j + 6] === "A";
-    const kind = (m8 && a1) ? "8mer" : m8 ? "7mer-m8" : a1 ? "7mer-A1" : "6mer";
-    out.push({ lo: j - (m8 ? 1 : 0), hi: j + 6 + (a1 ? 1 : 0), kind });
-    j = t.indexOf(k6, j + 1);
+  const { mreJ, kind, tbulge } = decodeDuplex(mIdx, tIdx, null, 0);
+  const label = classifyDuplex(mIdx, tIdx, mreJ, kind, tbulge);
+
+  // marks[j] carries the pair type of target base j, so the UI can colour each base
+  // rather than underline one span: 0 unpaired, 1 WC, 2 G.U, 3 mismatch-in-helix.
+  const marks = new Int8Array(WIN);
+  let pairLo = -1, pairHi = -1;
+  let nWC = 0, nGU = 0, nMM = 0, nBulge = 0, seedPaired = 0;
+
+  for (let i = 0; i < MAX_MIRNA; i++) {
+    if (kind[i] === KIND_BULGE) { nBulge++; continue; }
+    const j = mreJ[i];
+    if (j < 0) continue;
+    marks[j] = kind[i];
+    if (kind[i] === KIND_WC) nWC++;
+    else if (kind[i] === KIND_GU) nGU++;
+    else if (kind[i] === KIND_MM) nMM++;
+    // seed = miRNA positions 2-8, i.e. 0-based 1..7
+    if (i >= 1 && i <= 7 && (kind[i] === KIND_WC || kind[i] === KIND_GU)) seedPaired++;
+    if (pairLo < 0 || j < pairLo) pairLo = j;
+    if (j > pairHi) pairHi = j;
   }
-  return out;
-}
+  for (let j = 0; j < WIN; j++) if (tbulge[j]) nBulge++;
 
-function bestSite(sitesIn) {
-  let best = null;
-  for (const s of sitesIn) if (!best || SITE_W[s.kind] > SITE_W[best.kind]) best = s;
-  return best;
+  return { duplex: label, marks: Array.from(marks), pairLo, pairHi,
+           nWC, nGU, nMM, nBulge, seedPaired };
 }
 
 /* ------------------------------------------------------------- peak calling */
@@ -305,17 +330,12 @@ async function scan({ mirnaName, mirnaSeq, geneQuery, stride, threshold }) {
     post("progress", { stage: `Scoring windows`, done, total }));
   const ms = performance.now() - t0;
 
-  const allSites = seedSites(g.seq, mirnaSeq);
   const idx = peaks(starts, probs, threshold, 25);
   const hits = idx.map((i) => {
-    const lo = starts[i], hi = lo + WIN;
-    const inWin = allSites.filter((s) => s.lo >= lo && s.hi <= hi)
-      .map((s) => ({ ...s, lo: s.lo - lo, hi: s.hi - lo }));
-    const b = bestSite(inWin);
-    return {
-      start: lo, prob: probs[i], seq: g.seq.substr(lo, WIN),
-      seed: b ? b.kind : "none", seedLo: b ? b.lo : -1, seedHi: b ? b.hi : -1,
-    };
+    const lo = starts[i];
+    const seq = g.seq.substr(lo, WIN);
+    return Object.assign({ start: lo, prob: probs[i], seq },
+                         duplexFor(mirnaSeq, seq));
   }).sort((a, b) => b.prob - a.prob);
 
   let sum = 0, max = 0;
@@ -325,15 +345,22 @@ async function scan({ mirnaName, mirnaSeq, geneQuery, stride, threshold }) {
   post("result", {
     gene: { symbol: g.symbol, ensg: g.ensg, enst: g.enst, chrom: g.chrom,
             strand: g.strand, length: g.length },
-    mirna: { name: mirnaName, seq: mirnaSeq, seed: rc(dna(mirnaSeq).slice(1, 8)) },
+    mirna: { name: mirnaName, seq: mirnaSeq },
     stride, threshold, ms,
     starts: Array.from(starts), probs: Array.from(probs),
     median: sorted[sorted.length >> 1], mean: sum / probs.length, max,
-    nSeedSites: allSites.length, hits,
+    hits,
   });
 }
 
-/** Re-score the fixture the repo scored with predict_cnn.py and report the worst gap. */
+/** Re-score the fixture the repo scored with predict_cnn.py and report the worst gap.
+ *
+ * No longer reachable from the UI -- the "Check against the repo" panel was removed, since
+ * it asked an end user to audit the build. It is kept because the verification harness in
+ * src/webapp/ drives this worker directly with { type: "selftest" }, which is how a new
+ * build is checked against src/cnn/predict_cnn.py before release. Keep expected.json
+ * published alongside the page, or this reports an error instead of running.
+ */
 async function selftest() {
   if (!expected) { post("error", { message: "expected.json is not published with this page, so the self-test cannot run." }); return; }
   const rows = [];

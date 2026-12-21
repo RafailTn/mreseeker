@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MRESeeker 3′UTR scan</title>
-<meta name="claude:search" content="A browser tool that scores candidate microRNA binding sites along a human gene's 3'UTR with the MRESeeker convolutional neural network. You pick a miRNA by miRBase name or paste its mature sequence, name a gene by symbol, Ensembl gene or transcript id, and it scores every 50-nt window of that gene's MANE Select 3'UTR and ranks them, showing each one's canonical seed match type. The model runs entirely in the browser; a score track and a hits table show where the high-scoring windows fall. Similar to a TargetScan or miRDB site lookup, but running a trained CLASH-based CNN locally.">
+<meta name="claude:search" content="A browser tool that scores candidate microRNA binding sites along a human gene's 3'UTR with the MRESeeker convolutional neural network. You pick a miRNA by miRBase name or paste its mature sequence, name a gene by symbol, Ensembl gene or transcript id, and it scores every 50-nt window of that gene's MANE Select 3'UTR and ranks them, showing the miRNA/target duplex decoded for each one: which bases pair, including G.U wobbles and bulges. The model runs entirely in the browser; a score track and a hits table show where the high-scoring windows fall. Similar to a TargetScan or miRDB site lookup, but running a trained CLASH-based CNN locally.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@600&display=swap" rel="stylesheet">
@@ -140,6 +140,14 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-spa
 .tablewrap { overflow-x: auto; }
 .seqcell { font-family: var(--mono); font-size: 0.78125rem; letter-spacing: 0.02em; white-space: nowrap; }
 .seqcell mark { background: var(--signal-soft); color: var(--signal); font-weight: 600; border-radius: 2px; }
+.seqcell mark.gu { background: var(--accent-soft); color: var(--accent); }
+.seqcell mark.mm { background: transparent; color: var(--muted); font-weight: 400; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; font-size: 0.75rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend i { font-family: var(--mono); font-style: normal; padding: 0 4px; border-radius: 2px; }
+.legend i.wc { background: var(--signal-soft); color: var(--signal); font-weight: 600; }
+.legend i.gu { background: var(--accent-soft); color: var(--accent); }
+.legend i.mm { color: var(--muted); border: 1px solid var(--line); }
 
 .pill {
   display: inline-block; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.02em;
@@ -150,8 +158,6 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-spa
 
 .note { color: var(--muted); font-size: 0.8125rem; }
 .note strong { color: var(--ink); }
-.note ul { margin: 8px 0 0; padding-left: 18px; }
-.note li + li { margin-top: 6px; }
 
 #status { font-size: 0.8125rem; color: var(--muted); min-height: 1.4em; }
 #status.err { color: var(--signal); }
@@ -159,9 +165,6 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-spa
 .bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width 0.15s linear; }
 
 .placeholder { color: var(--muted); font-size: 0.875rem; }
-.selftest td { font-family: var(--mono); font-size: 0.78125rem; }
-.pass { color: var(--accent); font-weight: 600; }
-.fail { color: var(--signal); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
@@ -213,40 +216,12 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-spa
           <span class="rangeval" id="thresholdval">0.50</span>
         </div>
         <input type="range" id="threshold" min="0.05" max="0.95" step="0.01" value="0.50">
-        <p class="hint">A ranking cut, not a calibrated probability. See the note below.</p>
+        <p class="hint">A ranking cut, not a calibrated probability.</p>
       </div>
 
       <button id="run" disabled>Scan 3&prime;UTR</button>
       <p id="status">Starting&hellip;</p>
       <div class="bar"><i id="barfill"></i></div>
-    </div>
-
-    <div class="panel">
-      <h2>Reading the scores</h2>
-      <div class="note">
-        <p>MRESeeker was trained to tell real chimeric CLASH windows from decoys, so its
-        output ranks windows against each other. It is not the probability that a site is
-        functional.</p>
-        <ul>
-          <li><strong>Compare within a scan, not across genes.</strong> The median window
-          of a typical 3&prime;UTR scores near 0.40, so 0.50 is close to the middle of the
-          distribution rather than a decision boundary.</li>
-          <li><strong>A long 3&prime;UTR wins by having more windows.</strong> The best
-          score of a 5 kb UTR beats that of a 400 nt UTR for reasons unrelated to binding.</li>
-          <li><strong>The seed column is string matching, not the model.</strong> It is
-          shown so you can see whether a high score rests on a canonical seed or not.</li>
-          <li><strong>One transcript per gene.</strong> Sites in other isoforms&rsquo;
-          3&prime;UTRs, in 5&prime;UTRs and in coding sequence are not scanned.</li>
-        </ul>
-      </div>
-    </div>
-
-    <div class="panel">
-      <h2>Check against the repo</h2>
-      <p class="note">Re-score the pairs that <code>src/cnn/predict_cnn.py</code> scored
-      in Python and compare, window by window.</p>
-      <p><button class="ghost" id="selftest" disabled>Run self-test</button></p>
-      <div id="selftestout"></div>
     </div>
   </div>
 
@@ -271,11 +246,17 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-spa
         <button class="ghost" id="copy">Copy table</button>
       </div>
       <p class="note" id="hitsnote"></p>
+      <div class="legend">
+        <span><i class="wc">G</i> Watson&ndash;Crick</span>
+        <span><i class="gu">G</i> G&middot;U wobble</span>
+        <span><i class="mm">G</i> mismatch inside the helix</span>
+        <span>unmarked: unpaired</span>
+      </div>
       <div class="tablewrap">
         <table id="hits">
           <thead>
             <tr>
-              <th>#</th><th>Start</th><th>Score</th><th>Seed match</th>
+              <th>#</th><th>Start</th><th>Score</th><th>Pairing</th><th>bp</th>
               <th>Window (5&prime;&rarr;3&prime;, mRNA sense)</th>
             </tr>
           </thead>
