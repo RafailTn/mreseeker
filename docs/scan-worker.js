@@ -1,0 +1,348 @@
+/* scan-worker.js — MRESeeker inference off the main thread.
+ *
+ * Owns everything that must agree with the Python pipeline:
+ *   unpack2bit  <- src/webapp/build_utr_db.py:pack2bit
+ *   tile        <- src/viral/eval_transcript.py:tile
+ *   encode      <- src/training/cnn/cnn_branches_mreseeker.py:_encode_seqs
+ *   seedSites   <- src/viral/sites.py:sites
+ * Change any of them and run the page's self-test, which scores the same pairs the
+ * repo scored with predict_cnn.py and reports the largest disagreement.
+ */
+
+importScripts("vendor/ort.wasm.min.js");
+
+// Single-threaded: cross-origin isolation is not available in the artifact frame, so
+// SharedArrayBuffer (and therefore the threaded wasm path) would fail. The explicit
+// object form of wasmPaths pins the exact binary we ship instead of letting onnxruntime
+// derive a filename we may not have.
+ort.env.wasm.numThreads = 1;
+ort.env.wasm.simd = true;
+ort.env.wasm.proxy = false;
+ort.env.wasm.wasmPaths = { wasm: "vendor/ort-wasm-simd-threaded.wasm" };
+ort.env.logLevel = "error";
+
+const WIN = 50;          // model MRE length
+const MAX_MIRNA = 30;    // model miRNA length
+const PAD = 4;           // index for unknown/padding; maps to an all-zero pairing row
+
+let session = null, genes = null, mirnas = null, blob = null, expected = null;
+let symIndex = null;     // upper-case symbol/ENSG/ENST -> row in genes
+
+function post(type, payload) { self.postMessage({ type, ...payload }); }
+
+/* ---------------------------------------------------------------- loading */
+
+async function fetchJSON(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+  return r.json();
+}
+
+async function load() {
+  post("progress", { stage: "Loading gene database" });
+  genes = await fetchJSON("data/genes.json");
+  post("progress", { stage: "Loading miRBase table" });
+  mirnas = (await fetchJSON("data/mirnas.json")).mirna;
+  post("progress", { stage: "Loading 3'UTR sequences" });
+  blob = await loadBlob(expectedBlobBytes());
+  post("progress", { stage: "Starting the model" });
+  session = await ort.InferenceSession.create(await loadModelBytes(), {
+    executionProviders: ["wasm"],
+    graphOptimizationLevel: "all",
+  });
+  try { expected = await fetchJSON("data/expected.json"); } catch (e) { expected = null; }
+
+  symIndex = new Map();
+  for (let i = 0; i < genes.symbol.length; i++) {
+    symIndex.set(genes.symbol[i].toUpperCase(), i);
+    symIndex.set(genes.ensg[i].toUpperCase(), i);
+    symIndex.set(genes.enst[i].toUpperCase(), i);
+  }
+  post("ready", {
+    nGenes: genes.symbol.length,
+    nMirnas: Object.keys(mirnas).length,
+    annotation: genes.annotation,
+    transcriptSet: genes.transcript_set,
+    hasExpected: !!expected,
+    mirnaNames: Object.keys(mirnas),
+    symbols: genes.symbol,
+  });
+}
+
+/* ---------------------------------------------------------- two-host loading
+ *
+ * GitHub Pages serves every extension, so it gets the raw `.bin` and `.onnx` (8.5 + 2.3
+ * MB). The claude.ai artifact host serves a fixed list that includes neither, so there
+ * the same page falls back to the base64 `.txt` copies (11.3 + 3.1 MB).
+ *
+ * The fallback cannot be triggered by `!r.ok` alone. A host that answers an unknown path
+ * with its own index.html returns HTTP 200, and those bytes would unpack into plausible
+ * nucleotides and score without complaint. So each raw load is checked against something
+ * only the real file satisfies: the blob against the exact byte count the gene index
+ * implies, the graph against the protobuf field header every ONNX file starts with.
+ */
+
+/** Byte length utr3.bin must have, derived from the gene index itself. */
+function expectedBlobBytes() {
+  let maxEnd = 0;
+  for (let i = 0; i < genes.offset.length; i++) {
+    const end = genes.offset[i] + genes.length[i];
+    if (end > maxEnd) maxEnd = end;
+  }
+  return Math.ceil(maxEnd / 4);
+}
+
+async function loadBlob(wantBytes) {
+  try {
+    const r = await fetch("data/utr3.bin");
+    if (r.ok) {
+      const buf = new Uint8Array(await r.arrayBuffer());
+      if (buf.length === wantBytes) return buf;
+      console.warn(`utr3.bin is ${buf.length} bytes, expected ${wantBytes}; using base64.`);
+    }
+  } catch (e) { /* fall through to the base64 copy */ }
+
+  const r2 = await fetch("data/utr3.b64.txt");
+  if (!r2.ok) throw new Error(
+    `Could not load the 3'UTR sequences: data/utr3.bin failed its size check and ` +
+    `data/utr3.b64.txt returned HTTP ${r2.status}.`);
+  const buf = b64ToBytes((await r2.text()).trim());
+  if (buf.length !== wantBytes) throw new Error(
+    `data/utr3.b64.txt decoded to ${buf.length} bytes, expected ${wantBytes}. ` +
+    `The sequence database and the gene index are from different builds.`);
+  return buf;
+}
+
+async function loadModelBytes() {
+  try {
+    const r = await fetch("mreseeker.onnx");
+    if (r.ok) {
+      const buf = new Uint8Array(await r.arrayBuffer());
+      // Every ONNX file opens with protobuf field 1 (ir_version), varint: tag byte 0x08.
+      // An HTML error page served at 200 starts with '<' (0x3C).
+      if (buf.length > 1024 && buf[0] === 0x08) return buf;
+      console.warn("mreseeker.onnx is not an ONNX graph; using base64.");
+    }
+  } catch (e) { /* fall through to the base64 copy */ }
+
+  const r2 = await fetch("mreseeker.onnx.b64.txt");
+  if (!r2.ok) throw new Error(
+    `Could not load the model: mreseeker.onnx was not served as an ONNX graph and ` +
+    `mreseeker.onnx.b64.txt returned HTTP ${r2.status}.`);
+  return b64ToBytes((await r2.text()).trim());
+}
+
+/* ------------------------------------------------------------- sequence IO */
+
+/** Decode base64 to bytes in slices, so no single intermediate string is 11 MB wide. */
+function b64ToBytes(b64) {
+  const CH = 4 * 65536;                 // multiple of 4: never split a base64 quartet
+  const parts = [];
+  let total = 0;
+  for (let i = 0; i < b64.length; i += CH) {
+    const bin = atob(b64.substr(i, CH));
+    const u = new Uint8Array(bin.length);
+    for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k);
+    parts.push(u);
+    total += u.length;
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const u of parts) { out.set(u, off); off += u.length; }
+  return out;
+}
+
+/** Unpack `length` bases starting at nucleotide `off` of the 2-bit blob. */
+function unpack2bit(off, length) {
+  const out = new Uint8Array(length);
+  const A = 65, C = 67, G = 71, T = 84, LUT = [A, C, G, T];
+  for (let k = 0; k < length; k++) {
+    const i = off + k;
+    out[k] = LUT[(blob[i >> 2] >> (6 - 2 * (i & 3))) & 3];
+  }
+  return String.fromCharCode.apply(null, out);
+}
+
+/** Restore the N runs recorded for this transcript (2-bit cannot encode N). */
+function withNs(seq, enst) {
+  const runs = genes.n_runs && genes.n_runs[enst];
+  if (!runs || !runs.length) return seq;
+  const a = seq.split("");
+  for (const [s, L] of runs) for (let k = s; k < s + L; k++) a[k] = "N";
+  return a.join("");
+}
+
+function getGene(query) {
+  const i = symIndex.get(String(query).trim().toUpperCase().split(".")[0]);
+  if (i === undefined) return null;
+  return {
+    row: i, symbol: genes.symbol[i], ensg: genes.ensg[i], enst: genes.enst[i],
+    chrom: genes.chrom[i], strand: genes.strand[i], length: genes.length[i],
+    seq: withNs(unpack2bit(genes.offset[i], genes.length[i]), genes.enst[i]),
+  };
+}
+
+/** Window start offsets. Identical to eval_transcript.py:tile, final flush window included. */
+function tile(len, stride) {
+  if (len < WIN) return [];
+  const starts = [];
+  for (let s = 0; s + WIN <= len; s += stride) starts.push(s);
+  if (starts[starts.length - 1] !== len - WIN) starts.push(len - WIN);
+  return starts;
+}
+
+/** A=0 C=1 G=2 U/T=3, everything else PAD; left-aligned, truncated, pad-filled. */
+function encodeInto(arr, base, seq, length) {
+  for (let j = 0; j < length; j++) arr[base + j] = PAD;
+  const n = Math.min(seq.length, length);
+  for (let j = 0; j < n; j++) {
+    const c = seq.charCodeAt(j);
+    let v = PAD;
+    if (c === 65 || c === 97) v = 0;                      // A a
+    else if (c === 67 || c === 99) v = 1;                 // C c
+    else if (c === 71 || c === 103) v = 2;                // G g
+    else if (c === 85 || c === 117 || c === 84 || c === 116) v = 3;  // U u T t
+    arr[base + j] = v;
+  }
+}
+
+/* ------------------------------------------------------------------ scoring */
+
+async function scoreWindows(mirnaSeq, seq, starts, onProgress) {
+  const probs = new Float32Array(starts.length);
+  const CHUNK = 256;
+  for (let c = 0; c < starts.length; c += CHUNK) {
+    const n = Math.min(CHUNK, starts.length - c);
+    const mi = new Int32Array(n * MAX_MIRNA);
+    const ti = new Int32Array(n * WIN);
+    encodeInto(mi, 0, mirnaSeq, MAX_MIRNA);
+    for (let k = 1; k < n; k++) mi.copyWithin(k * MAX_MIRNA, 0, MAX_MIRNA);
+    for (let k = 0; k < n; k++) {
+      encodeInto(ti, k * WIN, seq.substr(starts[c + k], WIN), WIN);
+    }
+    const out = await session.run({
+      mirna_idx: new ort.Tensor("int32", mi, [n, MAX_MIRNA]),
+      mre_idx: new ort.Tensor("int32", ti, [n, WIN]),
+    });
+    const p = out.prob.data;
+    for (let k = 0; k < n; k++) probs[c + k] = p[k];
+    if (onProgress) onProgress(Math.min(c + n, starts.length), starts.length);
+  }
+  return probs;
+}
+
+/* --------------------------------------------------------------- seed sites */
+
+const RC = { A: "T", C: "G", G: "C", T: "A", N: "N" };
+const dna = (s) => String(s).toUpperCase().replace(/U/g, "T");
+function rc(s) { let o = ""; for (let i = s.length - 1; i >= 0; i--) o += RC[s[i]] || "N"; return o; }
+const SITE_W = { "8mer": 3.0, "7mer-m8": 2.0, "7mer-A1": 1.5, "6mer": 0.5 };
+
+/** Canonical seed sites of miRNA m in target t. Port of src/viral/sites.py:sites. */
+function seedSites(t, m) {
+  t = dna(t); m = dna(m);
+  if (m.length < 8) return [];
+  const k6 = rc(m.slice(1, 7)), p8 = rc(m[7]);
+  const out = [];
+  let j = t.indexOf(k6);
+  while (j >= 0) {
+    const m8 = j > 0 && t[j - 1] === p8;
+    const a1 = j + 6 < t.length && t[j + 6] === "A";
+    const kind = (m8 && a1) ? "8mer" : m8 ? "7mer-m8" : a1 ? "7mer-A1" : "6mer";
+    out.push({ lo: j - (m8 ? 1 : 0), hi: j + 6 + (a1 ? 1 : 0), kind });
+    j = t.indexOf(k6, j + 1);
+  }
+  return out;
+}
+
+function bestSite(sitesIn) {
+  let best = null;
+  for (const s of sitesIn) if (!best || SITE_W[s.kind] > SITE_W[best.kind]) best = s;
+  return best;
+}
+
+/* ------------------------------------------------------------- peak calling */
+
+/** Local maxima at or above `threshold`, no two within `minSep` nt of each other. */
+function peaks(starts, probs, threshold, minSep) {
+  const order = Array.from(probs.keys()).sort((a, b) => probs[b] - probs[a]);
+  const kept = [];
+  for (const i of order) {
+    if (probs[i] < threshold) break;
+    if (kept.every((k) => Math.abs(starts[i] - starts[k]) >= minSep)) kept.push(i);
+  }
+  return kept.sort((a, b) => starts[a] - starts[b]);
+}
+
+/* ------------------------------------------------------------------ handlers */
+
+async function scan({ mirnaName, mirnaSeq, geneQuery, stride, threshold }) {
+  const g = getGene(geneQuery);
+  if (!g) { post("error", { message: `No gene matching "${geneQuery}". Try a HGNC symbol (TP53), an Ensembl gene (ENSG00000141510) or a MANE transcript (ENST00000269305).` }); return; }
+  const starts = tile(g.length, stride);
+  if (!starts.length) { post("error", { message: `${g.symbol} has a ${g.length} nt 3'UTR, shorter than the model's 50 nt window.` }); return; }
+
+  const t0 = performance.now();
+  const probs = await scoreWindows(mirnaSeq, g.seq, starts, (done, total) =>
+    post("progress", { stage: `Scoring windows`, done, total }));
+  const ms = performance.now() - t0;
+
+  const allSites = seedSites(g.seq, mirnaSeq);
+  const idx = peaks(starts, probs, threshold, 25);
+  const hits = idx.map((i) => {
+    const lo = starts[i], hi = lo + WIN;
+    const inWin = allSites.filter((s) => s.lo >= lo && s.hi <= hi)
+      .map((s) => ({ ...s, lo: s.lo - lo, hi: s.hi - lo }));
+    const b = bestSite(inWin);
+    return {
+      start: lo, prob: probs[i], seq: g.seq.substr(lo, WIN),
+      seed: b ? b.kind : "none", seedLo: b ? b.lo : -1, seedHi: b ? b.hi : -1,
+    };
+  }).sort((a, b) => b.prob - a.prob);
+
+  let sum = 0, max = 0;
+  for (const p of probs) { sum += p; if (p > max) max = p; }
+  const sorted = Array.from(probs).sort((a, b) => a - b);
+
+  post("result", {
+    gene: { symbol: g.symbol, ensg: g.ensg, enst: g.enst, chrom: g.chrom,
+            strand: g.strand, length: g.length },
+    mirna: { name: mirnaName, seq: mirnaSeq, seed: rc(dna(mirnaSeq).slice(1, 8)) },
+    stride, threshold, ms,
+    starts: Array.from(starts), probs: Array.from(probs),
+    median: sorted[sorted.length >> 1], mean: sum / probs.length, max,
+    nSeedSites: allSites.length, hits,
+  });
+}
+
+/** Re-score the fixture the repo scored with predict_cnn.py and report the worst gap. */
+async function selftest() {
+  if (!expected) { post("error", { message: "expected.json is not published with this page, so the self-test cannot run." }); return; }
+  const rows = [];
+  let worst = 0;
+  for (const pair of expected.pairs) {
+    const g = getGene(pair.enst);
+    const mseq = mirnas[pair.mirna] ? mirnas[pair.mirna][0] : null;
+    if (!g || !mseq) { rows.push({ pair: `${pair.mirna} x ${pair.gene}`, status: "skipped", detail: "not in the published database" }); continue; }
+    const utrOK = g.length === pair.utr_length;
+    const probs = await scoreWindows(mseq, g.seq, pair.starts);
+    let d = 0;
+    for (let i = 0; i < pair.probs.length; i++) d = Math.max(d, Math.abs(probs[i] - pair.probs[i]));
+    worst = Math.max(worst, d);
+    rows.push({ pair: `${pair.mirna} x ${pair.gene}`, n: pair.probs.length,
+                maxDiff: d, utrOK, status: (utrOK && d < 1e-4) ? "pass" : "FAIL" });
+    post("progress", { stage: `Self-test: ${pair.mirna} x ${pair.gene}` });
+  }
+  post("selftest", { rows, worst, source: expected.source, checkpoint: expected.checkpoint });
+}
+
+self.onmessage = async (e) => {
+  const m = e.data;
+  try {
+    if (m.type === "load") await load();
+    else if (m.type === "scan") await scan(m);
+    else if (m.type === "selftest") await selftest();
+  } catch (err) {
+    post("error", { message: String(err && err.message ? err.message : err) });
+  }
+};

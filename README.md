@@ -5,6 +5,13 @@ Predict whether a microRNA binds a candidate target site (MRE) on an mRNA, with 
 precision; chance = 0.5). No feature-extraction pass is needed, and `explain
 --duplex` reports which bases pair and what kind of site the model relied on.
 
+> **▶ Scan a gene in your browser — [rafailtn.github.io/mreseeker](https://rafailtn.github.io/mreseeker/)**
+>
+> Name a miRNA and a human gene; the page scores every 50-nt window of that gene's 3'UTR
+> and lists the predicted sites. The model runs in the browser: nothing to install, nothing
+> to clone, and no sequence leaves your machine.
+> [How it works, and how to read the scores](#scan-a-gene-in-your-browser).
+
 ![Benchmark: average precision per model and test set](data/panel_benchmark_orig.png)
 
 MRESeeker against published miRBench predictors on the four miRBench test sets and four chimeric eCLIP
@@ -39,6 +46,28 @@ caches, are deposited at [10.5281/zenodo.25053508](https://doi.org/10.5281/zenod
 
 Data: miRBench (Gresova et al., 2025), built on the AGO2 chimeric eCLIP of
 Manakov et al. (2022).
+
+---
+
+## Scan a gene in your browser
+
+**https://rafailtn.github.io/mreseeker/**
+
+Pick a miRNA (miRBase name or a pasted mature sequence) and a gene (symbol, Ensembl gene,
+or MANE transcript id). The page tiles that gene's 3'UTR into 50-nt windows, scores every
+one, and lists the peaks with their canonical seed match. The model runs in the browser
+through onnxruntime-web, so no sequence and no query leaves the machine.
+
+It ships the MANE Select 3'UTR of 18,604 human genes (2-bit packed, 8.5 MB) and the
+2,652 mature human miRNAs of `data/mirbase_mature_hg38.tsv`. First load pulls about 26 MB
+and is then cached; a typical 3'UTR scores in well under a second.
+
+Scores **rank windows within one scan**; they are not probabilities that a site is
+functional, and a long 3'UTR wins on best-window score for reasons unrelated to binding.
+The page says so, and its **Run self-test** button re-scores 592 windows that
+`src/cnn/predict_cnn.py` scored in Python and reports the largest disagreement.
+
+Source and build steps: `src/webapp/`. The deployed site is `docs/`.
 
 ---
 
@@ -159,6 +188,8 @@ src/training/cnn/     CNN model + training/explain CLI, duplex decoder, Optuna s
 src/eqtl_analysis/    GTEx eQTL scoring with the CNN
 src/figures/          README benchmark panel (+ poster_style.py palette)
 src/viral/            viral-miRNA benchmark: qCLASH hybrids, microT-CNN's own set, TarBase v9
+src/webapp/           build scripts for the browser app (ONNX export, 3'UTR database)
+docs/                 the deployed browser app, served by GitHub Pages
 cnn_checkpoints/      shipped CNN checkpoint
 data/                 eQTL fragment tables and the CNN-TP pair sets
 dependencies/cnn/      Pixi manifest (MRESeeker, builds, figures)
