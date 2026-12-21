@@ -6,7 +6,7 @@
   // type: "module" -- scan-worker.js imports the onnxruntime ESM bundle.
   // The ?v= is a cache-buster: browsers hold on to worker scripts, and a stale worker
   // reports exactly the same failure as an unfixed one. Bump it when the worker changes.
-  var worker = new Worker("scan-worker.js?v=3", { type: "module" });
+  var worker = new Worker("scan-worker.js?v=4", { type: "module" });
   var mirnaNames = [], symbols = [], mirnaSet = null, ready = false, lastResult = null;
   var mirnaLoaded = null;      // resolves once data/mirnas.json is parsed
 
@@ -335,15 +335,29 @@
       });
 
     } else if (m.type === "result") {
-      lastResult = m;
-      renderSummary(m);
-      $("trackpanel").hidden = false;
-      $("hitspanel").hidden = false;
-      drawTrack(m);
-      renderHits(m);
-      status("Scored " + m.probs.length + " windows in " + Math.round(m.ms) + " ms.");
-      bar(1);
-      $("run").disabled = false;
+      // The button is re-enabled in `finally`, never as the last statement of the
+      // branch: a render that throws half way -- a worker whose result predates the
+      // fields drawn here, say -- would otherwise leave the page's only control
+      // disabled for good, with no clue why.
+      try {
+        lastResult = m;
+        renderSummary(m);
+        $("trackpanel").hidden = false;
+        $("hitspanel").hidden = false;
+        drawTrack(m);
+        renderHits(m);
+        status("Scored " + m.probs.length + " windows in " + Math.round(m.ms) + " ms.");
+        bar(1);
+      } catch (err) {
+        status("Scored the windows, but could not draw them: " +
+               (err && err.message ? err.message : String(err)) +
+               ". Reload with a cleared cache; the page and the scanner may be " +
+               "from different builds.", true);
+        bar(0);
+        throw err;                             // still surfaces in the console
+      } finally {
+        $("run").disabled = false;
+      }
 
     } else if (m.type === "error") {
       status(m.message, true);
@@ -354,6 +368,9 @@
 
   worker.onerror = function (e) {
     status("The scanner failed to start: " + (e.message || "unknown error"), true);
+    // Leave the button usable once the worker has loaded: a failure during a scan is
+    // worth retrying, and a dead control tells the user nothing.
+    $("run").disabled = !ready;
   };
 
   $("run").addEventListener("click", run);
