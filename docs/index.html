@@ -224,16 +224,15 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-spa
           <span class="rangeval" id="strideval">25 nt</span>
         </div>
         <input type="range" id="stride" min="1" max="50" step="1" value="25">
-        <p class="hint">Step between 50-nt windows. 25 nt is this repo's default.</p>
+        <p class="hint">Step between 50-nt windows.</p>
       </div>
 
       <div class="field">
         <div class="rangerow">
-          <label for="threshold">Report above</label>
+          <label for="threshold">Threshold</label>
           <span class="rangeval" id="thresholdval">0.50</span>
         </div>
         <input type="range" id="threshold" min="0.05" max="0.95" step="0.01" value="0.50">
-        <p class="hint">A ranking cut, not a calibrated probability.</p>
       </div>
 
       <div class="runrow">
