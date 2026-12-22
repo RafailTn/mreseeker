@@ -489,14 +489,21 @@
     sortedHits(r).forEach(function (hit) {
       var tr = document.createElement("tr");
 
+      // Shown as RNA. The blob is 2-bit packed genomic sequence, so a window arrives as
+      // ACGT, but the column is the mRNA sense and the miRNA beside it is written in U;
+      // one strand of the duplex spelled in DNA and the other in RNA reads as an error.
+      // Display only: hit.seq stays as scored, and the model's encoder maps T and U to
+      // the same index anyway, so nothing downstream sees a different sequence.
+      var disp = rna(hit.seq);
+
       // Colour each target base by how it pairs in the decoded duplex, rather than
       // underlining one seed span: the duplex can be discontiguous (bulges) and can
       // reach the 3' supplementary region, neither of which a span can show.
       var seqHtml = "", cls = { 1: "", 2: " class=\"gu\"", 3: " class=\"mm\"" };
-      for (var b = 0; b < hit.seq.length; b++) {
+      for (var b = 0; b < disp.length; b++) {
         var mk = hit.marks[b];
-        seqHtml += mk ? "<mark" + cls[mk] + ">" + esc(hit.seq[b]) + "</mark>"
-                      : esc(hit.seq[b]);
+        seqHtml += mk ? "<mark" + cls[mk] + ">" + esc(disp[b]) + "</mark>"
+                      : esc(disp[b]);
       }
 
       var bp = hit.nWC + hit.nGU;
@@ -526,6 +533,9 @@
   function esc(s) {
     return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
+
+  /** A genomic window spelled as RNA. T only: N stays N, and nothing else can occur. */
+  function rna(seq) { return String(seq).replace(/T/g, "U"); }
 
   /* ---------------------------------------------------------------- wiring */
 
@@ -667,7 +677,9 @@
       " nt, cut " + lastResult.threshold.toFixed(2),
       "# score ranks windows; it is not a probability that the site is functional",
       "# pairing is decoded from the sequence pair (duplex_decode.py, lambda=0), not from",
-      "# the model's attribution; pair_lo/pair_hi are 0-based offsets within the window"];
+      "# the model's attribution; pair_lo/pair_hi are 0-based offsets within the window",
+      "# window_seq is the mRNA sense written as RNA, as the table shows it: T -> U, and",
+      "# nothing else changed from the genomic sequence that was scored"];
     if (whole) {
       lines.push("# coordinates are 0-based offsets into the spliced mRNA; CDS " +
                  lastResult.gene.cdsStart + "-" + lastResult.gene.cdsEnd +
@@ -684,7 +696,7 @@
       lines.push([h.rank, h.start, h.start + 50, h.prob.toFixed(4)]
         .concat(whole ? [h.region + (h.spans ? "(spans)" : "")] : [])
         .concat([h.duplex, h.nWC, h.nGU, h.nMM, h.nBulge, h.seedPaired,
-                 h.pairLo, h.pairHi, h.seq]).join("\t"));
+                 h.pairLo, h.pairHi, rna(h.seq)]).join("\t"));
     });
     var text = lines.join("\n");
     navigator.clipboard.writeText(text).then(function () {
