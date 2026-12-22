@@ -109,15 +109,11 @@ to call, which is exactly the fact being measured. `froc_scan.sweep` handles the
 spike correctly on its own: the sentinel is a single value after `np.unique`, and
 `qs = qs[qs > fin.min()]` drops it as the all-pass threshold.
 
-**Window attribution matches `froc_scan.index_arm`, including its asymmetry.** A site
-spanning `[a, b)` is attributed to window centres `b - 25 < p < a + 25`, which is the rule
-`index_arm` applies to positives — the window must *contain* the site. Note this is not
-the overlap rule that function's own comment derives (`a - 25 < p < b + 25`), and it is
-~2.5 windows per positive rather than the "~8" `froc_scan`'s module docstring states. The
-convention is matched here rather than corrected, so that predicted calls and observed
-hits are commensurable; see `results/viral/README.md` for the discrepancy itself, which
-is pre-existing, applies to every predictor in the arm equally, and is not changed by
-this file.
+**Window attribution.** TargetScan emits 7-8 nt canonical seed sites, so a site spanning
+`[a, b)` is attributed to 50-nt window centres `b - 25 < p < a + 25` — the window must
+*contain* the seed site. This is consistent with `froc_scan.index_arm`, which requires
+`overlap >= min(20, b - a)` (exact containment for any site shorter than 20 nt, while
+allowing 50-nt windows to match chimeric footprints longer than 50 nt).
 """
 from __future__ import annotations
 
@@ -434,7 +430,8 @@ def cmd_project(arm: str) -> None:
             continue
         gp = m[a1 - 1:b1]
         a, b = int(gp.min()), int(gp.max()) + 1      # genomic half-open span
-        # Same attribution rule as froc_scan.index_arm (see docstring).
+        # Window must contain this 7-8 nt seed site (consistent with index_arm's
+        # min(20, b - a) overlap rule for sites shorter than 20 nt).
         c_lo, c_hi = b - F.WIN // 2, a + F.WIN // 2
         val = np.float32(-ctx)
         mi_ = midx[mir]

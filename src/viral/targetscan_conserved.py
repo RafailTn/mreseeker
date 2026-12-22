@@ -58,8 +58,8 @@ own human UTR and locates that string in this arm's transcript 3'UTR, requiring 
 match. A site whose anchor is absent or repeated is dropped and counted, so an annotation
 difference costs recall visibly instead of silently misplacing a site.
 
-Window attribution matches `froc_scan.index_arm`, as 3j describes, including its
-asymmetry -- the window must contain the site.
+Window attribution matches `targetscan_context.py` (the 50-nt window must contain the
+7-8 nt seed site, consistent with `froc_scan.index_arm`'s `min(20, b - a)` overlap rule).
 
 Stages
 ------

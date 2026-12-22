@@ -39,15 +39,17 @@ not comparable across predictors anyway (TargetScanCnn emits a log-scale K_D, th
 baseline emits small integers).
 
 **A detection is a run of windows, not a window.** At step 10 with a 50-nt window, one
-site is covered by ~8 overlapping windows. Charging each passing window separately would
-inflate false calls ~8x and make the budget uninterpretable. Passing windows are
-therefore clustered into maximal consecutive runs within one (gene, interval, miRNA);
+site is covered by ~3.5-4.5 windows overlapping it by ≥20 nt. Charging each passing window
+separately would inflate false calls and make the budget uninterpretable. Passing windows
+are therefore clustered into maximal consecutive runs within one (gene, interval, miRNA);
 each run is one predicted site. A run overlapping a called MRE is a hit; a run
 overlapping none is one false call.
 
-**Each positive counts once.** A positive is recovered if *any* scanned window whose
-50-nt span overlaps its MRE span passes threshold, however many windows do. Runs landing
-on a positive are not charged as false calls.
+**Each positive counts once.** A positive footprint `[a, b)` is recovered if *any* scanned
+50-nt window overlapping it by at least `min(20, b - a)` nt passes threshold, however many
+windows do. Requiring ≥20 nt overlap keeps footprints longer than 50 nt (whose embedded
+~7-22 nt target site still fits inside a 50-nt window) while excluding 1-nt edge grazes.
+Runs landing on a positive are not charged as false calls.
 
 **Per-gene genomic union, not per transcript.** Overlapping transcript UTRs re-cover the
 same bases (~19% of the per-transcript 3'UTR total is duplicated). Scanning per
@@ -85,6 +87,7 @@ D = ROOT / "data" / "viral"
 OUTD = D / "froc"
 WIN = 50                      # window length, as build_windows.py cuts positives
 STEP = 10                     # window centres every STEP bases
+MIN_OVERLAP = 20              # minimum bp overlap between a 50-nt window and an MRE
 CHUNK = 400_000               # rows per predictor call
 # Worker processes for the miRBench competitors (mirbench_parallel.py). 0/1 keeps the
 # serial path; the local predictors ignore it. Scoring must be identical either way,
@@ -109,11 +112,11 @@ N_GRID = 240                  # threshold grid points for the FROC sweep
 # reported points in the regime where a detection still localises a site.
 MAX_CALL_RATE = 0.10
 # Rungs are filtered by each dataset's own positive count, so a rung larger than P is
-# simply dropped: KSHV (P = 2 567) keeps the first five, SNU719 (P = 12 640) uses all
-# nine. The top four exist because the KSHV-sized rungs stop at 20% of SNU719's sites.
-# The 12 500 rung is 98.9% of SNU719's positives, so it is effectively the full scan and
+# simply dropped: KSHV (P = 2 573) keeps the first five, SNU719 (P = 15 834) uses all
+# ten. The top five exist because the KSHV-sized rungs stop well short of SNU719's sites.
+# The 15 000 rung is 94.7% of SNU719's positives, so it is near the full scan and
 # its spread is not a sampling spread -- read it as the whole-dataset number.
-LADDERS = {"utr3": (500, 1000, 1500, 2000, 2500, 5000, 7500, 10000, 12500),
+LADDERS = {"utr3": (500, 1000, 1500, 2000, 2500, 5000, 7500, 10000, 12500, 15000),
            "all": (2000, 4000, 6000, 8000, 10000)}
 N_PERM = 200                  # random gene orderings for the ladder
 # Subset table (`subsets`): gene subsets holding this many sites each, every one scored
@@ -475,21 +478,26 @@ def index_arm(arm: str):
     ivs_of = {g: space[g][2] for g in genes}
     # build_windows.py reads the site table one-based inclusive and cuts [mid-25, mid+25)
     # in 0-based coordinates, so a window centred at p spans [p-25, p+25) and overlaps
-    # the MRE span [lo, hi) when p-25 < hi and p+25 > lo.
+    # the MRE span [a, b) by min(p+25, b) - max(p-25, a). Requiring overlap >= min(20, b-a)
+    # holds iff a + need - 25 <= p <= b + 25 - need: footprints longer than 50 nt (whose
+    # embedded ~7-22 nt target site still fits inside a 50-nt window) are kept rather than
+    # dropped, while 1-nt edge grazes are excluded.
     pos_rows, keep = [], []
+    half = WIN // 2
     for r in pos.itertuples(index=False):
         if r.mirna_name not in midx or r.gene_id not in gidx:
             continue
         m = midx[r.mirna_name]
         a, b = int(r.mre_start) - 1, int(r.mre_end)
-        c_lo, c_hi = b - WIN // 2, a + WIN // 2     # centres with any overlap: (c_lo, c_hi)
+        need = min(MIN_OVERLAP, b - a)
+        c_lo, c_hi = a + need - half, b + half - need
         hit = []
         for j, (s, e) in enumerate(ivs_of[r.gene_id]):
             k = blk.get((gidx[r.gene_id], j, m))
             if k is None:
                 continue
             cs = np.arange(s, e, step)
-            sel = np.where((cs > c_lo) & (cs < c_hi))[0]
+            sel = np.where((cs >= c_lo) & (cs <= c_hi))[0]
             if len(sel):
                 hit += list(off[k] + sel)
         if hit:
@@ -514,7 +522,8 @@ def centre_array(ix) -> np.ndarray:
 
 
 def evaluate(s: np.ndarray, thr: float, blk_start: np.ndarray,
-             is_pos: np.ndarray, pos_rows: list[np.ndarray]):
+             is_pos: np.ndarray, pos_rows: list[np.ndarray],
+             pos_max: np.ndarray | None = None):
     """(false-call runs, per-positive found flags, passing windows, all calls) at *thr*.
 
     Fully vectorised: a run begins at a passing row that is either preceded by a
@@ -528,18 +537,21 @@ def evaluate(s: np.ndarray, thr: float, blk_start: np.ndarray,
     be recounted by a separate script -- and a predictor nobody remembered to re-run
     silently stayed missing from it. It is returned instead, at no cost.
     """
-    p = s >= thr
-    if not p.any():
+    idx = np.flatnonzero(s >= thr)
+    if len(idx) == 0:
         return 0, np.zeros(len(pos_rows), dtype=bool), 0, 0
-    prev = np.empty_like(p)
-    prev[0] = False
-    prev[1:] = p[:-1]
-    starts = np.where(p & (~prev | blk_start))[0]
-    touch = (is_pos & p).astype(np.int8)
-    hit_run = np.maximum.reduceat(touch, starts) > 0
+    is_start = np.empty(len(idx), dtype=bool)
+    is_start[0] = True
+    is_start[1:] = (idx[1:] != idx[:-1] + 1) | blk_start[idx[1:]]
+    run_pos = np.flatnonzero(is_start)
+    hit_run = np.maximum.reduceat(is_pos[idx].astype(np.int8), run_pos) > 0
     fc = int((~hit_run).sum())
-    found = np.array([bool(p[r].any()) for r in pos_rows])
-    return fc, found, int(p.sum()), len(starts)
+    if pos_max is not None:
+        found = pos_max >= thr
+    else:
+        p = s >= thr
+        found = np.array([bool(p[r].any()) for r in pos_rows])
+    return fc, found, int(len(idx)), len(run_pos)
 
 
 def sweep(s, blk_start, is_pos, pos_rows, n_grid=N_GRID):
@@ -567,8 +579,10 @@ def sweep(s, blk_start, is_pos, pos_rows, n_grid=N_GRID):
     qs = qs[qs > fin.min()]
     rows = []
     n_valid = int(np.isfinite(s).sum())
+    pos_max = np.array([float(s[r].max()) for r in pos_rows], dtype=np.float64)
     for thr in qs[::-1]:
-        fc, found, n_pass, calls = evaluate(s, float(thr), blk_start, is_pos, pos_rows)
+        fc, found, n_pass, calls = evaluate(s, float(thr), blk_start, is_pos, pos_rows,
+                                            pos_max=pos_max)
         rows.append((float(thr), fc, float(found.mean()), found,
                      n_pass / max(n_valid, 1), calls))
     return rows
@@ -744,20 +758,19 @@ def per_gene_curve(s, thrs, blk_start, is_pos, pos_rows, row_gene, n_genes):
     """
     fc = np.zeros((len(thrs), n_genes), dtype=np.int64)
     npass = np.zeros((len(thrs), n_genes), dtype=np.int64)
-    found = np.zeros((len(thrs), len(pos_rows)), dtype=bool)
-    touch_all = is_pos.astype(np.int8)
+    pos_max = np.array([float(s[r].max()) for r in pos_rows], dtype=np.float64)
+    found = pos_max[None, :] >= np.asarray(thrs, dtype=np.float64)[:, None]
     for i, thr in enumerate(thrs):
-        p = s >= thr
-        if not p.any():
+        idx = np.flatnonzero(s >= thr)
+        if len(idx) == 0:
             continue
-        prev = np.empty_like(p)
-        prev[0] = False
-        prev[1:] = p[:-1]
-        starts = np.where(p & (~prev | blk_start))[0]
-        hit_run = np.maximum.reduceat(touch_all * p, starts) > 0
-        fc[i] = np.bincount(row_gene[starts[~hit_run]], minlength=n_genes)
-        npass[i] = np.bincount(row_gene[p], minlength=n_genes)
-        found[i] = [bool(p[r].any()) for r in pos_rows]
+        is_start = np.empty(len(idx), dtype=bool)
+        is_start[0] = True
+        is_start[1:] = (idx[1:] != idx[:-1] + 1) | blk_start[idx[1:]]
+        run_pos = np.flatnonzero(is_start)
+        hit_run = np.maximum.reduceat(is_pos[idx].astype(np.int8), run_pos) > 0
+        fc[i] = np.bincount(row_gene[idx[run_pos[~hit_run]]], minlength=n_genes)
+        npass[i] = np.bincount(row_gene[idx], minlength=n_genes)
     return fc, npass, found
 
 

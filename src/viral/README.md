@@ -182,10 +182,10 @@ than as false calls per Mb: a single-digit per-Mb budget would permit fewer dete
 than there are true sites.
 
 **Read the strict end of that ladder.** The scan is 5 977 100 window x miRNA slots and
-only 2 567 are positives (0.043%), so the negative space is ~5.97 M and even a budget of
+only 2 573 are positives (0.043%), so the negative space is ~5.97 M and even a budget of
 100x the positive count spends just ~4% of it. Recall at the permissive rungs is
-therefore real but operationally useless --- 100xP buys 65% recall at 0.75% precision,
-132 false calls per site recovered --- and it is bounded there by the call-rate ceiling
+therefore real but operationally useless --- 100xP buys 67% recall at 0.77% precision,
+128 false calls per site recovered --- and it is bounded there by the call-rate ceiling
 rather than by the budget. Precision and false-calls-per-hit are reported next to recall
 so no rung can be quoted without its cost.
 
@@ -201,11 +201,11 @@ at ~2 700 rows/s (~40 min) and TargetScanCnn at ~145 rows/s (~11.5 h, measured 1
 across runs), so the two are launched separately and `score` picks up whichever score
 arrays exist. Results and reading guidance: `results/viral/README.md` §R1b.
 
-Only 2 567 of the 2 573 `utr3` positives land on a scanned window; the 6 that do not sit
-outside the merged 3'UTR union of the transcripts kept, and are excluded rather than
-counted as misses. The union is per gene because overlapping transcript UTRs re-cover the
-same bases (~19% of the per-transcript 3'UTR total), which would otherwise double-count
-both positives and false-call opportunity.
+All 2 573 `utr3` positives (and all 15 834 SNU719 and 124 Akata positives) map onto
+scanned windows under `froc_scan.index_arm`'s `overlap ≥ min(20, b - a)` nt rule. The union
+is per gene because overlapping transcript UTRs re-cover the same bases (~19% of the
+per-transcript 3'UTR total), which would otherwise double-count both positives and
+false-call opportunity.
 
 ### 3g. Spliced-window counterfactuals → `*_spliced_positives.tsv`
 
@@ -462,7 +462,7 @@ In free response the same limitation is a **measured ceiling** instead. TargetSc
 call a window it emits no row for, so its recall is capped by the share of observed sites
 carrying a canonical seed — 13.5% of `kshv_hyb_min2` positives overall, 17.3% within the
 3'UTR stratum — at *every* threshold, and the scan confirms it: on `utr3` it saturates at
-462 of 2 567 sites (18.0%) and cannot spend a budget past ~8 200 false calls. The small
+475 of 2 573 sites (18.5%) and cannot spend a budget past ~8 200 false calls. The small
 excess over 17.3% is expected, since a window is called when a scored site falls anywhere
 inside it, not only at the MRE. It holds on all three scans, and the ceiling moves with the
 seed-bearing fraction rather than sitting at a fixed value, which is the test that it is
@@ -470,9 +470,9 @@ structural:
 
 | scan | 3'UTR positives with a 7mer+ site | saturates at | budget it cannot spend past |
 | --- | ---: | ---: | ---: |
-| `kshv_hyb_min2` | 17.3% | 462 / 2 567 = 18.0% | ~8 200 false calls |
-| `ebv_snu719_min2` | 17.0% | 2 183 / 12 640 = 17.3% | ~69 000 |
-| `ebv_akata_min2` | 42.7% | 47 / 109 = 43.1% | ~580 |
+| `kshv_hyb_min2` | 17.3% | 475 / 2 573 = 18.5% | ~8 200 false calls |
+| `ebv_snu719_min2` | 17.0% | 2 796 / 15 834 = 17.7% | ~69 000 |
+| `ebv_akata_min2` | 42.7% | 53 / 124 = 42.7% | ~580 |
 
 Decisions the numbers depend on:
 
@@ -510,16 +510,12 @@ Decisions the numbers depend on:
   RNAplfold never ran. Ids are now asserted alphanumeric, and the versionless ENST serves
   alone with `utr_index.tsv` carrying the gene mapping.
 
-**Window attribution matches `froc_scan.index_arm`, including its asymmetry.** A site
-spanning `[a, b)` is attributed to window centres `b − 25 < p < a + 25` — the window must
-*contain* the site — because that is the rule `index_arm` applies to positives. Note this
-is not the overlap rule that function's own comment derives (`a − 25 < p < b + 25`), and
-it is ~2.5 windows per positive rather than the "~8" `froc_scan.py`'s module docstring
-states; in the `utr3` arm it is also why 6 of 2 573 positives map to no row at all and are
-dropped from the denominator (P = 2 567). The convention is matched rather than corrected,
-so that predicted calls and observed hits stay commensurable. It applies to every
-predictor in the arm equally and no number here depends on which rule is chosen, but it
-should be reconciled: see `results/viral/README.md`.
+**Window attribution.** TargetScan emits 7–8 nt canonical seed sites, so a site spanning
+`[a, b)` is attributed to 50-nt window centres `b − 25 < p < a + 25` — the window must
+*contain* the seed site. This is consistent with `froc_scan.index_arm`, which requires
+`overlap ≥ min(20, b − a)` nt (exact containment for any site shorter than 20 nt, while
+allowing 50-nt windows to match chimeric footprints longer than 50 nt without dropping
+them from the denominator).
 
 ### 3k. TargetScan Custom, the conserved-site tool → `scores_TargetScanS_Custom.npy`
 
@@ -571,7 +567,7 @@ done
 
 `run` is the slow stage: `targetscan_70_BL_bins.pl` parses a phylogeny per UTR through
 BioPerl, so wall time scales with UTR count — ~17 min for KSHV's 1 957 UTRs and a few hours
-for SNU719's 7 126. Akata has only 120 UTRs and finishes in minutes, but 109 scanned
+for SNU719's 7 126. Akata has only 120 UTRs and finishes in minutes, but 124 scanned
 positives is too few for a ladder or gene-subset row (the smallest rung is 500), so only
 `score` is meaningful there.
 
@@ -819,7 +815,7 @@ for ds in ebv_akata_min2 ebv_snu719_min2; do
 done
 # context++ on both EBV cell lines (§3j). ~1 h on SNU719, almost all RNAplfold over its
 # 7 272 transcript 3'UTRs; under a minute on Akata's 88. Re-score so the new column enters
-# the tables; ladder and subsets decline Akata on their own (109 positives < the 500 rung).
+# the tables; ladder and subsets decline Akata on their own (124 positives < the 500 rung).
 for ds in ebv_akata_min2 ebv_snu719_min2; do
   for cmd in prepare run project; do
     $PX src/viral/targetscan_context.py $cmd --arm utr3 --dataset $ds

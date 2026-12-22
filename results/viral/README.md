@@ -29,14 +29,14 @@ This folder reports that test. Procedures are summarised here and specified in
    TarBase's coordinates the same model reads 0.527; on read-anchored coordinates, 0.815.
 5. **The lead survives the harder task.** Scanning whole 3'UTRs — 5.98 M (window, miRNA)
    slots, every non-site window competing — MRESeeker leads at every matched false-call
-   budget, recovering **195 sites at 44.0% precision** where TargetScan 7 context++
-   recovers 69 at 21.4%, TargetScanS Custom 48 at 17.3% and TargetScanCnn 27 at 9.6%.
-   Context++ is the strongest of the three TargetScans here, and it saturates at 18.0%
+   budget, recovering **207 sites at 45.6% precision** where TargetScan 7 context++
+   recovers 71 at 22.1%, TargetScanS Custom 48 at 17.3% and TargetScanCnn 27 at 9.6%.
+   Context++ is the strongest of the three TargetScans here, and it saturates at 18.5%
    recall because it scores only windows holding a canonical seed — a structural ceiling
    MRESeeker doubles at ≤10×P. The conserved-site tool that targetscan.org actually serves
-   for a novel miRNA saturates far lower still, at **4.83%**: conservation discards about
+   for a novel miRNA saturates far lower still, at **5.13%**: conservation discards nearly
    three quarters of the recall available from the seed match, for reasons unrelated to
-   targeting; the same contrast replicates on both EBV cell lines (78% and 64% discarded).
+   targeting; the same contrast replicates on both EBV cell lines (79% and 62% discarded).
    TargetScanCnn does not beat a 6mer baseline on this task; MRESeeker does, by
    1.7–3×.
    Recall in free response is far below twin AUC for every model, and the size of that gap
@@ -47,7 +47,7 @@ This folder reports that test. Procedures are summarised here and specified in
    twin AUC **0.817** [.813,.821] against TargetScanCnn's 0.643 — the same value as KSHV's
    0.815, on a different virus, different cells and a different laboratory's libraries,
    with **37 of 40 EBV miRNAs seed-novel** to the model. The free-response lead holds too:
-   2 059 sites against 698 at a matched budget.
+   3 002 sites against 1 011 at a matched budget.
 7. **Recall-only evaluation cannot support model claims.** On the one prior published
    evaluation of any model on this task, a uniform-random predictor exceeds the reported
    recall at both published thresholds — a property of the metric, not of that model.
@@ -312,22 +312,23 @@ case, and MRESeeker's margin is **wider** on viral miRNAs than on host ones.
 
 `froc_scan.py` slides a 50-nt window (step 10) across the per-gene genomic union of
 1 260 3'UTRs — 2.98 Mb — and scores it against each of the 20 KSHV miRNAs:
-**5 977 100 (window, miRNA) slots, of which 2 567 are positives (0.043%)**.
+**5 977 100 (window, miRNA) slots, of which 2 573 are positives (0.043%)**.
 
-Adjacent passing windows are merged into one detection, since a window stepping by 10
-covers a site ~8×; a positive counts as found if any overlapping window passes. Thresholds
+Adjacent passing windows are merged into one detection; a positive footprint `[a, b)`
+counts as found if any scanned 50-nt window overlapping it by at least `min(20, b − a)` nt
+passes (~3.6 windows per site on KSHV, ~4.5 on EBV). Thresholds
 are not comparable across models (TargetScanCnn emits a log K_D, the seed baseline small
 integers), so each model's threshold is set to spend the same **false-call budget**,
-expressed as a multiple of the 2 567 positives.
+expressed as a multiple of the 2 573 positives.
 
 | recall / precision | ≤0.1×P | ≤1×P | ≤10×P | ≤100×P |
 | --- | ---: | ---: | ---: | ---: |
-| **MRESeeker** | **7.60%** / **44.0%** | **18.27%** / **15.7%** | **36.81%** / 3.6% | **65.02%** / 0.75% |
-| TargetScan7 context++ | 2.69% / 21.4% | 12.54% / 11.7% | 18.00% / 5.3% | 18.00% / 5.3% |
-| TargetScanS Custom (conserved) | 1.87% / 17.3% | 4.83% / 11.2% | 4.83% / 11.2% | 4.83% / 11.2% |
-| TargetScanCnn | 1.05% / 9.6% | 6.74% / 6.5% | 24.19% / 2.5% | 37.32% / 0.72% |
-| Seed6mer | 0.04% / 6.7% | 1.01% / 5.1% | 21.46% / 3.0% | 21.46% / 3.0% |
-| **Random** | 0% / 0% | 0.08% / 0.09% | 0.93% / 0.10% | 9.93% / 0.10% |
+| **MRESeeker** | **8.05%** / **45.6%** | **18.81%** / **16.1%** | **37.54%** / 3.7% | **66.73%** / 0.77% |
+| TargetScan7 context++ | 2.76% / 22.1% | 12.79% / 12.0% | 18.46% / 5.5% | 18.46% / 5.5% |
+| TargetScanS Custom (conserved) | 1.87% / 17.3% | 5.13% / 11.9% | 5.13% / 11.9% | 5.13% / 11.9% |
+| TargetScanCnn | 1.05% / 9.6% | 6.88% / 6.6% | 24.95% / 2.6% | 38.98% / 0.75% |
+| Seed6mer | 0.04% / 6.7% | 1.48% / 7.4% | 21.88% / 3.1% | 21.88% / 3.1% |
+| **Random** | 0% / 0% | 0.08% / 0.09% | 1.36% / 0.15% | 14.81% / 0.15% |
 
 Full operating points, including the threshold and false-calls-per-hit, are in
 `results/viral_froc_utr3.csv`; the whole 240-point curve behind them is in
@@ -343,11 +344,11 @@ the subsets hold slightly more than N sites. Both this table and its absolute-co
 
 | recall / precision, ≤1×sites | ~500 sites | ~1 000 sites | ~1 500 sites | ~2 000 sites | ~2 500 sites |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **MRESeeker** | **18.8±2.9%** / **16.5±2.1%** | **18.5±1.8%** / **16.0±1.3%** | **18.5±1.0%** / **16.0±0.8%** | **18.4±0.7%** / **15.9±0.6%** | **18.3±0.2%** / **15.9±0.3%** |
-| TargetScan7 context++ | 13.2±2.4% / 12.1±1.9% | 13.0±1.5% / 11.8±1.2% | 13.0±0.9% / 11.7±0.8% | 13.0±0.6% / 11.6±0.5% | 12.9±0.2% / 11.5±0.2% |
-| TargetScanS Custom | 5.0±1.6% / 11.9±3.7% | 5.1±1.0% / 11.8±2.4% | 5.0±0.7% / 11.7±1.6% | 4.9±0.4% / 11.4±0.9% | 4.9±0.1% / 11.2±0.3% |
-| TargetScanCnn | 6.9±1.8% / 6.7±1.6% | 6.8±1.0% / 6.5±0.9% | 6.8±0.7% / 6.5±0.7% | 6.8±0.5% / 6.5±0.4% | 6.8±0.1% / 6.5±0.1% |
-| Seed6mer | 1.0±0.6% / 5.2±3.2% | 1.0±0.4% / 5.2±1.8% | 1.0±0.2% / 5.3±1.2% | 1.0±0.2% / 5.2±0.7% | 1.0±0.0% / 5.2±0.2% |
+| **MRESeeker** | **19.3±2.9%** / **16.9±2.1%** | **19.1±1.8%** / **16.4±1.3%** | **19.1±1.1%** / **16.3±0.8%** | **19.0±0.7%** / **16.3±0.5%** | **18.9±0.2%** / **16.1±0.3%** |
+| TargetScan7 context++ | 13.4±2.4% / 12.3±1.9% | 13.3±1.5% / 12.0±1.2% | 13.3±0.9% / 11.9±0.7% | 13.2±0.6% / 11.8±0.5% | 13.1±0.2% / 11.7±0.2% |
+| TargetScanS Custom | 5.3±1.8% / 12.6±3.9% | 5.4±1.1% / 12.5±2.5% | 5.3±0.7% / 12.4±1.7% | 5.2±0.4% / 12.1±1.0% | 5.2±0.1% / 11.9±0.3% |
+| TargetScanCnn | 7.1±1.8% / 6.9±1.6% | 6.9±1.0% / 6.6±0.9% | 7.0±0.7% / 6.7±0.7% | 7.0±0.5% / 6.6±0.4% | 6.9±0.2% / 6.6±0.1% |
+| Seed6mer | 1.5±1.1% / 7.6±5.3% | 1.6±0.6% / 7.7±2.9% | 1.5±0.4% / 7.6±1.9% | 1.5±0.3% / 7.5±1.2% | 1.5±0.1% / 7.4±0.3% |
 | **Random** | 0.07±0.10% / 0.12±0.17% | 0.08±0.07% / 0.12±0.09% | 0.08±0.04% / 0.11±0.05% | 0.08±0.03% / 0.10±0.03% | 0.08±0.00% / 0.09±0.00% |
 
 The same cells as absolute counts, true / false positives (a site counts once, however
@@ -358,29 +359,29 @@ budget, and Random, finding 0–2 sites at any admissible threshold, takes the c
 
 | true / false positives, ≤1×sites | ~500 sites | ~1,000 sites | ~1,500 sites | ~2,000 sites | ~2,500 sites |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| MRESeeker | 94.0±14.3 / 476.4±23.6 | 185.4±17.5 / 970.9±27.7 | 278.3±15.4 / 1,465.1±34.2 | 368.8±14.2 / 1,949.0±44.6 | 458.4±5.4 / 2,432.9±56.8 |
-| TargetScan7 context++ | 66.0±11.9 / 476.7±22.0 | 130.4±14.5 / 976.0±21.2 | 195.9±14.0 / 1,480.6±17.5 | 259.3±12.0 / 1,977.0±17.2 | 322.1±4.4 / 2,477.8±14.8 |
-| TargetScanS Custom | 25.2±8.2 / 186.6±20.1 | 50.7±10.4 / 378.4±25.1 | 75.4±10.3 / 571.0±26.6 | 98.6±8.2 / 768.1±24.5 | 121.9±3.4 / 967.0±9.0 |
-| TargetScanCnn | 34.4±8.9 / 478.7±21.5 | 67.8±10.3 / 976.3±22.0 | 102.7±11.0 / 1,473.5±18.6 | 136.2±9.0 / 1,968.9±22.1 | 169.7±3.6 / 2,452.3±17.5 |
-| Seed6mer | 5.1±3.2 / 91.3±23.9 | 10.3±3.7 / 187.1±22.8 | 15.5±3.6 / 279.9±23.4 | 20.3±3.0 / 373.2±19.5 | 25.4±1.0 / 467.9±7.6 |
-| Random | 0.4±0.5 / 112.8±165.1 | 0.8±0.7 / 473.9±372.8 | 1.2±0.7 / 976.4±452.3 | 1.5±0.6 / 1,512.9±417.6 | 2.0±0.1 / 2,164.2±94.4 |
+| MRESeeker | 97.0±14.5 / 477.1±23.4 | 190.9±18.1 / 972.9±25.6 | 287.0±15.9 / 1,469.8±31.4 | 380.0±14.2 / 1,957.7±38.1 | 472.7±5.8 / 2,466.9±44.5 |
+| TargetScan7 context++ | 67.3±12.1 / 477.7±21.4 | 132.9±14.6 / 976.4±21.5 | 199.9±14.1 / 1,478.6±18.5 | 264.4±12.1 / 1,974.7±17.7 | 328.8±4.7 / 2,480.2±15.2 |
+| TargetScanS Custom | 26.7±8.8 / 185.9±19.8 | 53.7±11.2 / 376.5±24.7 | 80.0±10.8 / 567.8±26.4 | 104.6±8.8 / 763.7±24.4 | 129.6±3.5 / 961.7±9.5 |
+| TargetScanCnn | 35.4±9.1 / 479.0±22.2 | 69.4±10.4 / 977.2±19.5 | 105.1±11.1 / 1,472.9±20.4 | 139.3±9.1 / 1,968.7±22.2 | 173.3±3.7 / 2,446.6±18.1 |
+| Seed6mer | 7.6±5.3 / 90.6±23.8 | 15.5±6.3 / 185.6±22.9 | 22.9±6.0 / 277.9±23.7 | 29.9±5.1 / 370.6±19.5 | 37.1±1.7 / 464.9±7.9 |
+| Random | 0.4±0.5 / 117.2±168.1 | 0.8±0.7 / 472.6±371.9 | 1.2±0.6 / 971.5±451.1 | 1.5±0.6 / 1,509.0±416.6 | 2.0±0.1 / 2,159.1±94.6 |
 
 Neither recall nor precision depends on how many sites the evaluation set holds: every
 row is flat, and only the spread narrows as the set grows. The full-scan ≤1×P row above is
 the ~2 500 column. MRESeeker's lead over TargetScanCnn (~2.7× recall, ~2.4× precision)
 holds at every size, and even on ~500 sites the two never overlap within ±1 SD. Its lead
 over context++ is narrower — ~1.4× recall, ~1.4× precision — and the two do overlap within
-±1 SD at ~500 sites (18.8±2.9 against 13.2±2.4), so on an evaluation set that small the
+±1 SD at ~500 sites (19.3±2.9 against 13.4±2.4), so on an evaluation set that small the
 separation from the stronger TargetScan is not resolved; from ~1 000 sites upward it is.
 
 **MRESeeker leads at every budget, and by the widest margin where precision is usable.**
-At ≤0.1×P it recovers 195 sites against TargetScan7 context++'s 69 and TargetScanCnn's
-27 — 2.8× and 7.2× as many, at 2.1× and 4.6× the precision. TargetScanCnn falls *below*
+At ≤0.1×P it recovers 207 sites against TargetScan7 context++'s 71 and TargetScanCnn's
+27 — 2.9× and 7.7× as many, at 2.1× and 4.7× the precision. TargetScanCnn falls *below*
 the 6mer baseline at ≤10×P and is level with it at ≤100×P, whereas MRESeeker is 1.7–3× the
 6mer throughout.
 
 **The stronger TargetScan is the older one.** Context++ beats the 2019 CNN at both usable
-budgets — 69 sites against 27 at ≤0.1×P, 322 against 173 at ≤1×P — so the comparator this
+budgets — 71 sites against 27 at ≤0.1×P, 329 against 177 at ≤1×P — so the comparator this
 arm was previously measured against was not TargetScan's best showing on the task. It is
 reported as a second TargetScan rather than a replacement: the two are different models
 (seed-match + context++ features versus a biochemical CNN over 50-nt windows), they are run
@@ -390,17 +391,17 @@ has not.
 
 **And the weakest TargetScan is the one the website hands you.** `TargetScanS Custom` is
 the only one of the three that is literally the tool targetscan.org serves for a novel
-small RNA, and on the same grid it saturates at **124 of 2 567 sites (4.83%)** against
-context++'s 462 (18.0%). Both are restricted to 7mer-or-better sites; the only difference
+small RNA, and on the same grid it saturates at **132 of 2 573 sites (5.13%)** against
+context++'s 475 (18.46%). Both are restricted to 7mer-or-better sites; the only difference
 between them is that this one keeps just the sites whose match is conserved across
-TargetScan's 84-species alignment. **Conservation therefore discards about three quarters
+TargetScan's 84-species alignment. **Conservation therefore discards nearly three quarters
 of the recall that was reachable from the seed match alone** — and it does so for reasons
 that have nothing to do with targeting, since no vertebrate lineage has been under
 selection to retain sites for a herpesvirus miRNA. The figure to read here is a property of
 the tool's premise, not of its seed matching, which §3j already measures.
 
-Two qualifications matter. First, it is *precise* where it calls — 11.2% at ≤1×P, level
-with context++'s 11.7%, and 48 sites against the 2019 CNN's 27 at ≤0.1×P. So the finding is
+Two qualifications matter. First, it is *precise* where it calls — 11.9% at ≤1×P, level
+with context++'s 12.0%, and 48 sites against the 2019 CNN's 27 at ≤0.1×P. So the finding is
 that it is nearly blind, not that it is inaccurate, and "TargetScan Custom is inaccurate"
 would be the wrong reading. Second, the zero-adjacent result is only interpretable because
 a **let-7 positive control** was scored through the identical pipeline: 43.8% of its 7mer+
@@ -411,47 +412,43 @@ the two; `run` refuses its output if let-7 fails. See §3k.
 
 Three things to read carefully:
 
-- **Precision collapses as recall climbs.** MRESeeker goes 44.0% → 0.75% between the
-  strictest and most permissive rung. The 65% recall figure costs 132 false calls per site
+- **Precision collapses as recall climbs.** MRESeeker goes 45.6% → 0.77% between the
+  strictest and most permissive rung. The 67% recall figure costs 128 false calls per site
   recovered and is bounded by the 10% call-rate ceiling, not by the budget. It is a real
   measurement, not a usable operating point, and should not be quoted without its cost.
-- **Seed6mer saturates at 21.5%.** Its score is an integer count, so "≥1 occurrence of the
+- **Seed6mer saturates at 21.9%.** Its score is an integer count, so "≥1 occurrence of the
   6mer" is its only usable cutoff and its last two rungs are identical. That ceiling is
-  itself a result: only ~21% of these qCLASH sites contain a canonical 6mer match to their
+  itself a result: only ~22% of these qCLASH sites contain a canonical 6mer match to their
   own miRNA within the window.
-- **TargetScan7 context++ saturates at 18.0%, and the ceiling is structural.** It emits a
+- **TargetScan7 context++ saturates at 18.5%, and the ceiling is structural.** It emits a
   score only where there is a 7mer-A1, 7mer-m8 or 8mer, so it cannot call a window it has
   no row for: its last two rungs are identical and it cannot spend a budget past ~8 200
   false calls at any threshold. The cap is predictable from the sites themselves — 17.3%
   of the 3'UTR positives carry a canonical seed match to their own miRNA — and the scan
-  lands at 18.0%, the small excess being windows called from a scored site elsewhere
+  lands at 18.5%, the small excess being windows called from a scored site elsewhere
   inside them. This is the same property that keeps the predictor out of the twin panel,
   where it is degenerate rather than informative; see
   [`src/viral/README.md` §3j](../../src/viral/README.md). Read against it, MRESeeker's
-  65.0% at ≤100×P is reaching sites no seed-anchored method can reach at all, and its
-  36.8% at ≤10×P already doubles the ceiling.
-- **`Random` is the floor, at ~0.10% precision** against a 0.043% positive density. The
-  2.4× excess is not leakage — it quantifies the generosity of "found if any of ~8
+  66.7% at ≤100×P is reaching sites no seed-anchored method can reach at all, and its
+  37.5% at ≤10×P already doubles the ceiling.
+- **`Random` is the floor, at ~0.15% precision** against a 0.043% positive density. The
+  3.5× excess is not leakage — it quantifies the generosity of "found if any of ~3.6
   overlapping windows passes", and applies equally to every model in the table.
 
-**An open discrepancy in how a positive is counted as found.** `froc_scan.index_arm`
-attributes a positive spanning `[a, b)` to window centres `b − 25 < p < a + 25`, i.e. the
-window must *contain* the MRE. Its own comment derives the overlap rule
-(`a − 25 < p < b + 25`) immediately above, and `froc_scan.py`'s module docstring says a
-site is covered by "~8" windows at step 10, which is the overlap figure; the implemented
-rule gives ~2.5 (median MRE 25 nt). The implementation is therefore stricter than both the
-comment and the docstring describe, and it is why 6 of the 2 573 3'UTR positives — those
-with an MRE longer than the window — map to no row at all and are dropped, giving
-P = 2 567. **No comparison here is affected:** the rule is applied identically to every
-predictor, and it changes only which rows count as hits, so it makes recall uniformly
-conservative. It is recorded rather than changed because correcting it would move every
-number in R1b and R2's free-response tables at once, which is a separate piece of work
-with its own re-run; §3j matches the implemented convention so that predicted calls and
-observed hits stay commensurable.
+**Window-to-positive attribution rule (fixed).** Earlier runs of `froc_scan.index_arm`
+swapped the endpoints and required strict containment (`b − 25 < p < a + 25`), which
+silently dropped chimeric footprints longer than 50 nt (and 41–49 nt footprints falling
+between step-10 grid points): 6 of 2 573 on KSHV, 15 of 124 on Akata and 3 194 of 15 834
+(20%) on SNU719 — and penalized real detections inside those footprints as false calls.
+`index_arm` now requires `overlap ≥ min(20, b − a)` nt between the 50-nt window and the
+footprint `[a, b)`: all 2 573 KSHV, 124 Akata and 15 834 SNU719 positives are retained
+(mean 3.6–4.5 windows per site), while 1-nt edge grazes are excluded. For TargetScan's
+7–8 nt seed hits (§3j–§3k), `min(20, b − a) = b − a`, so the window still contains the
+entire seed site.
 
 A gene-ordering ladder (`viral_froc_ladder_utr3.csv`, 200 permutations) asks how many of
 the first N positives exposed each model had found. Recall per rung is flat to three
-decimals (MRESeeker at ≤10×P: 0.370, 0.369, 0.370, 0.369, 0.368 across rungs 500–2 500),
+decimals (MRESeeker at ≤10×P: 0.377, 0.376, 0.377, 0.376, 0.375 across rungs 500–2 500),
 so there is no depth dependence to report — the ladder's content is its slope.
 ### R2 — EBV: the same two tests on a second virus, in two new cell lines
 
@@ -508,31 +505,31 @@ EBV numbers are not an artifact of these libraries being unusually clean.
 
 **Free-response scan, EBV 3'UTRs.** The same construction as R1b, per cell line. SNU719 is
 4 866 genes / 13.53 Mb / 40 miRNAs = **54 215 640 (window, miRNA) slots** — 9.1× the KSHV
-scan — of which 12 640 are positives; Akata is 82 genes / 0.26 Mb / 27 miRNAs = 699 273
-slots and 109 positives.
+scan — of which 15 834 are positives; Akata is 82 genes / 0.26 Mb / 27 miRNAs = 699 273
+slots and 124 positives.
 
 | SNU719, recall / precision | ≤0.1×P | ≤1×P | ≤10×P | ≤100×P |
 | --- | ---: | ---: | ---: | ---: |
-| **MRESeeker** | **5.93%** / **38.3%** | **16.29%** / **14.3%** | **33.34%** / **3.2%** | **56.49%** / 0.58% |
-| TargetScan7 context++ | 2.36% / 19.1% | 9.49% / 8.7% | 17.27% / 3.1% | 17.27% / 3.1% |
-| TargetScanS Custom (conserved) | 0.61% / 5.8% | 3.82% / 6.0% | 3.82% / 6.0% | 3.82% / 6.0% |
-| TargetScanCnn | 0.82% / 7.7% | 5.52% / 5.4% | 19.40% / 1.9% | 37.98% / 0.39% |
-| Seed6mer | 0.13% / 8.8% | 1.07% / 3.3% | 1.07% / 3.3% | 21.95% / **1.7%** |
-| **Random** | 0% / 0% | 0.01% / 0.01% | 0.40% / 0.04% | 3.98% / 0.04% |
+| **MRESeeker** | **7.25%** / **43.1%** | **18.96%** / **16.3%** | **36.72%** / 3.7% | **64.62%** / 0.65% |
+| TargetScan7 context++ | 2.99% / 23.7% | 10.87% / 10.1% | 17.66% / 3.9% | 17.66% / 3.9% |
+| TargetScanS Custom (conserved) | 0.70% / 6.8% | 3.70% / 7.2% | 3.70% / 7.2% | 3.70% / 7.2% |
+| TargetScanCnn | 1.18% / 11.0% | 6.38% / 6.0% | 21.20% / 2.2% | 42.24% / 0.54% |
+| Seed6mer | 0.17% / 13.6% | 1.34% / 5.1% | 1.34% / 5.1% | 22.52% / **2.2%** |
+| **Random** | 0% / 0% | 0.04% / 0.04% | 1.28% / 0.13% | 12.67% / 0.13% |
 
 | Akata, recall / precision | ≤0.1×P | ≤1×P | ≤10×P | ≤100×P |
 | --- | ---: | ---: | ---: | ---: |
-| **MRESeeker** | **24.8%** / **75.0%** | **56.0%** / **36.5%** | **65.1%** / **6.1%** | **77.1%** / 0.80% |
-| TargetScan7 context++ | 11.9% / 59.1% | 29.4% / 23.5% | 43.1% / **7.5%** | 43.1% / **7.5%** |
-| TargetScanS Custom (conserved) | 0% / 0% | 13.8% / 12.9% | 15.6% / 10.9% | 15.6% / 10.9% |
-| TargetScanCnn | 0.9% / 50.0% | 10.1% / 9.2% | 44.0% / 4.3% | 62.4% / 0.72% |
-| Seed6mer | 0% / 0% | 0.9% / 1.4% | 0.9% / 1.4% | 46.8% / 2.2% |
-| **Random** | 0% / 0% | 0% / 0% | 0% / 0% | 1.8% / 0.02% |
+| **MRESeeker** | **27.4%** / **73.9%** | **54.8%** / **37.2%** | **65.3%** / **7.0%** | **78.2%** / 0.82% |
+| TargetScan7 context++ | 12.9% / 64.0% | 29.0% / 25.7% | 42.7% / **8.4%** | 42.7% / **8.4%** |
+| TargetScanS Custom (conserved) | 0.8% / 7.7% | 14.5% / 15.1% | 16.1% / 12.6% | 16.1% / 12.6% |
+| TargetScanCnn | 0.8% / 50.0% | 15.3% / 13.4% | 46.8% / 4.5% | 66.1% / 0.72% |
+| Seed6mer | 0% / 0% | 1.6% / 2.9% | 1.6% / 2.9% | 47.6% / 2.5% |
+| **Random** | 0% / 0% | 0% / 0% | 1.6% / 0.73% | 8.9% / 0.09% |
 
 The R1b result holds on both cell lines: MRESeeker leads at every budget, by the widest
-factor where precision is usable. At the matched ≤1×P budget it recovers **2 059 sites
-against TargetScanCnn's 698** on SNU719 (2.9×, at 2.6× the precision) and **61 against 11**
-on Akata (5.5×, at 4.0×). TargetScanCnn again fails to clear the 6mer baseline on
+factor where precision is usable. At the matched ≤1×P budget it recovers **3 002 sites
+against TargetScanCnn's 1 011** on SNU719 (3.0×, at 2.7× the precision) and **68 against 19**
+on Akata (3.6×, at 2.8×). TargetScanCnn again fails to clear the 6mer baseline on
 precision at the permissive rungs, while MRESeeker clears it throughout. Operating points
 are in `results/viral_froc_ebv_{snu719,akata}_min2_utr3.csv`, the curves in the matching
 `_curve_` files, and SNU719's gene-subset tables — recall/precision and absolute counts,
@@ -540,86 +537,79 @@ are in `results/viral_froc_ebv_{snu719,akata}_min2_utr3.csv`, the curves in the 
 [`froc_subsets_ebv_snu719_min2_utr3.md`](froc_subsets_ebv_snu719_min2_utr3.md).
 
 **R1b's two TargetScan findings both replicate on SNU719.** Context++ is again the stronger
-of the two TargetScans at every usable budget — **298 sites against the CNN's 104** at
-≤0.1×P and **1 200 against 698** at ≤1×P — so on EBV as on KSHV the arm's original
-comparator was not TargetScan at its best. And it again saturates: 2 183 sites, **17.27%**
-of the 12 640 positives, with no threshold reaching further, against the **17.0%** of
+of the two TargetScans at every usable budget — **473 sites against the CNN's 187** at
+≤0.1×P and **1 721 against 1 011** at ≤1×P — so on EBV as on KSHV the arm's original
+comparator was not TargetScan at its best. And it again saturates: 2 796 sites, **17.66%**
+of the 15 834 positives, with no threshold reaching further, against the **17.0%** of
 SNU719's 3'UTR positives that carry a canonical 7mer-or-better site. MRESeeker's lead over
-context++ is 2.5× at ≤0.1×P (749 vs 298) and 1.7× at ≤1×P, narrower than its 2.9× over the
+context++ is 2.4× at ≤0.1×P (1 148 vs 473) and 1.7× at ≤1×P, narrower than its 3.0× over the
 CNN but in the same direction, and context++ is the only one of the five that stops
 gaining sites past the ≤10×P rung.
 
 **And the conservation result replicates on both cell lines.** The two TargetScan arms see
 exactly the same 7mer-or-better sites, so the gap between them isolates the conservation
-filter alone. On SNU719 it takes the reachable recall from 2 183 sites (17.27%) down to
-**483 (3.82%)**, discarding 78%; on Akata from 47 (43.1%) to **17 (15.6%)**, discarding
-64%; on KSHV from 462 (18.00%) to **124 (4.83%)**, discarding 73%. In each case the let-7
+filter alone. On SNU719 it takes the reachable recall from 2 796 sites (17.66%) down to
+**586 (3.70%)**, discarding 79%; on Akata from 53 (42.7%) to **20 (16.1%)**, discarding
+62%; on KSHV from 475 (18.46%) to **132 (5.13%)**, discarding 72%. In each case the let-7
 positive control separates cleanly from the viral miRNAs over the same genes, alignment and
 thresholds — 43.8% vs 11.5% of 7mer+ sites conserved on KSHV, 45.0% vs 15.8% on Akata,
 41.1% vs 12.2% on SNU719 — so the low viral numbers are the conservation filter behaving as
 designed on a miRNA no vertebrate lineage has ever been selected to accommodate, not a
 broken species list or phylogeny. Where it does call, it is about as precise as context++
-(6.0% vs 8.7% at ≤1×P on SNU719, 12.9% vs 23.5% on Akata): the finding is that the tool the
+(7.2% vs 10.1% at ≤1×P on SNU719, 15.1% vs 25.7% on Akata): the finding is that the tool the
 website hands you is nearly blind to these sites, not that it is inaccurate. Two cells
-deserve care — Akata's ≤0.1×P is **0 of 109** because that budget permits a single false
-call and the arm's sparse high-branch-length head does not clear it, and SNU719's 0.61% at
-≤0.1×P rests on 77 hits.
+deserve care — Akata's ≤0.1×P is **1 of 124** because that budget permits only 12 false
+calls, and SNU719's 0.70% at ≤0.1×P rests on 111 hits.
 
 **Akata moves the ceiling, which is the sharper test of it.** Context++ saturates there at
-47 of 109 sites (**43.1%**) rather than ~18%, against the **42.7%** of Akata's 3'UTR
+53 of 124 sites (**42.7%**) rather than ~18%, matching the **42.7%** of Akata's 3'UTR
 positives that carry a canonical 7mer-or-better site. So across three scans the ceiling
-tracks the seed-bearing fraction — 18.0% vs 17.3% on KSHV, 17.3% vs 17.0% on SNU719, 43.1%
+tracks the seed-bearing fraction — 18.5% vs 17.3% on KSHV, 17.7% vs 17.0% on SNU719, 42.7%
 vs 42.7% here — rather than sitting at a fixed value, which is what makes it structural
 rather than a coincidence of one dataset. It also puts context++ ahead of MRESeeker on
-precision at the two loose rungs (7.5% vs 6.1% at ≤10×P), the only cell where that happens
-in this arm: once it has spent its 583 false calls it stops, while MRESeeker keeps calling.
-Read Akata's context++ row with the same caution as the rest of that table — 13 hits at
-≤0.1×P, and no ladder or gene-subset row, since 109 positives is below the smallest rung
+precision at the two loose rungs (8.4% vs 7.0% at ≤10×P), the only cell where that happens
+in this arm: once it has spent its 582 false calls it stops, while MRESeeker keeps calling.
+Read Akata's context++ row with the same caution as the rest of that table — 16 hits at
+≤0.1×P, and no ladder or gene-subset row, since 124 positives is below the smallest rung
 (500) for every model.
 
-Four things to read carefully:
+Three things to read carefully:
 
-- **Akata is small.** 239 twin pairs and 109 scanned positives, because its three
+- **Akata is small.** 239 twin pairs and 124 scanned positives, because its three
   libraries yielded 100 904 chimeras to SNU719's 1 171 795 — a depth difference in the
   libraries, not the pipeline. Its twin AUC CI spans .833–.916. Read Akata as consistent
-  with SNU719, never as a precise value, and note that at ≤0.1×P its 75.0% precision rests
-  on 27 hits and 9 false calls.
-- **3 194 of SNU719's 15 834 positives (20%) are outside the scanned union** and are not
-  counted in the recall denominator. The scan covers the per-gene genomic union of 3'UTRs
-  it could build; sites on transcripts that contribute no usable 3'UTR interval cannot be
-  found by construction, so excluding them is correct, but it means the denominator is
-  12 640, not 15 834.
-- **Precision is lower than KSHV's at matched budget** (14.3% vs 15.7% at ≤1×P) on a scan
-  with 4.9× the positives. The positive density is comparable (0.023% vs 0.043%); the
-  difference is that the EBV repertoire is twice as large, so every window is scored
-  against 40 miRNAs rather than 20 and each one is a chance to be wrong.
-- **Seed6mer's ceiling moves between cell lines** — 22.0% of SNU719's scanned sites
-  contain a canonical 6mer match to their own miRNA, against 46.8% of Akata's and 21.5% of
+  with SNU719, never as a precise value, and note that at ≤0.1×P its 73.9% precision rests
+  on 34 hits and 12 false calls.
+- **Precision matches KSHV's at matched budget** (16.3% vs 16.1% at ≤1×P; recall 19.0% vs
+  18.8%) on a scan with 6.2× the positives and twice the miRNA repertoire (40 vs 20;
+  positive density 0.029% vs 0.043%).
+- **Seed6mer's ceiling moves between cell lines** — 22.5% of SNU719's scanned sites
+  contain a canonical 6mer match to their own miRNA, against 47.6% of Akata's and 21.9% of
   KSHV's. The EBV BART miRNAs are not uniformly more or less canonical than KSHV's; the
   depth difference between the two EBV sets is doing the work.
 
-Akata has no ladder or gene-subset table: 109 positives is below the smallest rung (500),
+Akata has no ladder or gene-subset table: 124 positives is below the smallest rung (500),
 and `froc_scan.py` now reports that rather than writing an empty file. SNU719's ladder
-(`viral_froc_ladder_ebv_snu719_min2_utr3.csv`, 200 permutations) is flat to three decimals
-as KSHV's is, context++ aside, whose recall drifts by 0.0007 across the whole range.
+(`viral_froc_ladder_ebv_snu719_min2_utr3.csv`, 200 permutations) is flat across the whole
+depth range as KSHV's is.
 Genes are taken in a random order and the question at each rung is how many of the first N
-positives exposed a model had found. SNU719's rungs run to 12 500 rather
-than stopping at the KSHV-sized 2 500, which is only 20% of its 12 640 positives:
+positives exposed a model had found. SNU719's rungs run to 15 000 rather
+than stopping at the KSHV-sized 2 500, which is only 16% of its 15 834 positives:
 
-| sites found of the first N exposed, ≤1×P | 500 | 1,000 | 1,500 | 2,000 | 2,500 | 5,000 | 7,500 | 10,000 | 12,500 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **MRESeeker** | **82.1** | **162.1** | **242.8** | **323.6** | **405.5** | **807.6** | **1,214.8** | **1,624.8** | **2,035.9** |
-| TargetScan7 context++ | 47.1 | 93.1 | 140.7 | 186.6 | 233.7 | 469.7 | 708.5 | 948.1 | 1,186.2 |
-| TargetScanS Custom (conserved) | 19.5 | 38.8 | 57.3 | 75.7 | 93.8 | 189.8 | 285.3 | 381.6 | 477.8 |
-| TargetScanCnn | 28.0 | 54.5 | 81.4 | 108.8 | 136.2 | 271.5 | 411.0 | 550.1 | 689.6 |
-| Seed6mer | 5.8 | 11.1 | 16.5 | 21.9 | 27.4 | 53.2 | 79.3 | 106.5 | 133.5 |
-| Random | 0.0 | 0.1 | 0.1 | 0.1 | 0.2 | 0.3 | 0.5 | 0.8 | 1.0 |
+| sites found of the first N exposed, ≤1×P | 500 | 1,000 | 1,500 | 2,000 | 2,500 | 5,000 | 7,500 | 10,000 | 12,500 | 15,000 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **MRESeeker** | **96.0** | **189.4** | **284.0** | **378.8** | **472.6** | **941.8** | **1,413.6** | **1,888.5** | **2,365.5** | **2,842.7** |
+| TargetScan7 context++ | 54.5 | 107.6 | 160.7 | 214.4 | 266.7 | 533.8 | 806.5 | 1,079.0 | 1,354.6 | 1,628.9 |
+| TargetScanS Custom (conserved) | 19.2 | 38.0 | 56.7 | 74.1 | 91.8 | 184.8 | 278.2 | 368.2 | 462.0 | 555.5 |
+| TargetScanCnn | 32.2 | 64.0 | 95.4 | 126.6 | 157.8 | 313.5 | 472.0 | 634.7 | 795.0 | 955.6 |
+| Seed6mer | 7.4 | 13.8 | 21.2 | 28.0 | 34.8 | 67.6 | 101.0 | 133.6 | 168.0 | 201.2 |
+| Random | 0.1 | 0.4 | 0.6 | 0.8 | 0.9 | 1.9 | 2.8 | 3.8 | 4.7 | 5.7 |
 
-Every row is linear in N, which is the point: recall is 0.1642 … 0.1629 for MRESeeker,
-0.0942 … 0.0949 for context++ and 0.0560 … 0.0552 for TargetScanCnn across a 25-fold range
+Every row is linear in N, which is the point: recall is 0.1920 … 0.1895 for MRESeeker,
+0.1089 … 0.1086 for context++ and 0.0643 … 0.0637 for TargetScanCnn across a 30-fold range
 of depth, so there is no depth dependence even over the whole dataset, and both leads —
-~2.9× over the CNN, ~1.7× over context++ — are flat. The 12 500 rung is
-98.9% of all positives, so it is the whole-scan number rather than a sample.
+~3.0× over the CNN, ~1.7× over context++ — are flat. The 15 000 rung is
+94.7% of all positives, so it is near the whole-scan number rather than a small sample.
 ### R3 — Gene-level arm (does this gene interact at all?)
 
 Most published viral-miRNA evidence has no coordinates. `eval_transcript.py` therefore scores
