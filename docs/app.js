@@ -254,9 +254,7 @@
     html += "</div>";
     html += '<p class="note" style="margin-top:12px">' +
       r.gene.symbol + " \u00b7 " + r.gene.ensg + " \u00b7 " + r.gene.enst +
-      " (MANE Select) \u00b7 " + r.gene.chrom + r.gene.strand +
-      " \u00b7 miRNA " + r.mirna.seq +
-      " \u00b7 " + above + " of " + r.probs.length + " windows at or above " +
+      " (MANE Select) \u00b7 " + above + " of " + r.probs.length + " windows >= " +
       fmt(r.threshold, 2) + " \u00b7 scored in " + Math.round(r.ms) + " ms";
     // Where the regions are, in the same coordinates the table's Start column uses, so a
     // row can be placed without counting pixels off the track. Empty regions are left out
