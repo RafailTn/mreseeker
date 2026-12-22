@@ -6,7 +6,7 @@
   // type: "module" -- scan-worker.js imports the onnxruntime ESM bundle.
   // The ?v= is a cache-buster: browsers hold on to worker scripts, and a stale worker
   // reports exactly the same failure as an unfixed one. Bump it when the worker changes.
-  var worker = new Worker("scan-worker.js?v=4", { type: "module" });
+  var worker = new Worker("scan-worker.js?v=5", { type: "module" });
   var mirnaNames = [], symbols = [], mirnaSet = null, ready = false, lastResult = null;
   var mirnaLoaded = null;      // resolves once data/mirnas.json is parsed
 
@@ -243,6 +243,30 @@
       fmt(r.threshold, 2) + " cut; filled dots are the peaks listed below.";
   }
 
+  /* One cell naming the region(s) a window falls in.
+   *
+   * A window that straddles a boundary gets both names and a "spans" marker rather than
+   * being assigned to whichever region holds its midpoint, which would file real CDS
+   * sequence under 3'UTR. 5'UTR carries a warning: the repo's evaluation stratifies by
+   * region_3UTR and region_CDS only, so a 5'UTR score has never been measured against
+   * anything and must not be read as if it had.
+   */
+  function regionCell(hit, hasRegions) {
+    if (!hasRegions) return "";
+    var label = hit.region || "";
+    var tip = hit.spans
+      ? "This 50-nt window crosses a region boundary: " +
+        hit.parts.map(function (p) { return p[1] + " nt " + p[0]; }).join(", ")
+      : label;
+    var klass = label.indexOf("5'UTR") >= 0 ? "region warn" : "region";
+    if (label.indexOf("5'UTR") >= 0) {
+      tip += ". 5'UTR windows are not covered by any evaluation stratum, so this score is " +
+             "uncharacterised.";
+    }
+    return '<td><span class="' + klass + '" title="' + esc(tip) + '">' + esc(label) +
+           (hit.spans ? " \u2020" : "") + "</span></td>";
+  }
+
   function renderHits(r) {
     var tb = $("hits").querySelector("tbody");
     tb.innerHTML = "";
@@ -266,6 +290,7 @@
       tr.innerHTML =
         '<td class="num">' + (k + 1) + "</td>" +
         '<td class="num">' + hit.start + "\u2013" + (hit.start + 50) + "</td>" +
+        regionCell(hit, r.hasRegions) +
         '<td class="num">' + fmt(hit.prob) + "</td>" +
         "<td>" + '<span class="pill ' + (canonical(hit.duplex) ? "site" : "none") + '">' +
           esc(hit.duplex) + "</span></td>" +
@@ -275,12 +300,30 @@
     });
 
     var nonCanon = r.hits.filter(function (h) { return !canonical(h.duplex); }).length;
-    $("hitsnote").textContent = r.hits.length
+    var note = r.hits.length
       ? "Local maxima at or above " + fmt(r.threshold, 2) + ", no two within 25 nt. " +
         nonCanon + " of " + r.hits.length + " have no canonical seed helix. " +
         "Pairing is decoded from the sequence pair, not from the model: it says how these " +
         "two strands can pair, not which bases the network used."
       : "No window reached " + fmt(r.threshold, 2) + ". Lower the cut to see the ranking anyway.";
+    if (r.hasRegions && r.hits.length) {
+      var tally = {}, spans = 0, utr5 = 0;
+      r.hits.forEach(function (h) {
+        tally[h.region] = (tally[h.region] || 0) + 1;
+        if (h.spans) spans++;
+        if ((h.region || "").indexOf("5'UTR") >= 0) utr5++;
+      });
+      note += " By region: " + Object.keys(tally).map(function (kk) {
+        return tally[kk] + " " + kk;
+      }).join(", ") + ".";
+      if (spans) note += " \u2020 marks the " + spans + " window" + (spans > 1 ? "s" : "") +
+                         " crossing a boundary; hover for the split.";
+      if (utr5) note += " 5'UTR windows are uncharacterised: the evaluation covers 3'UTR " +
+                        "and CDS only.";
+      note += " The stop codon counts as the first three bases of the 3'UTR, matching the " +
+              "annotation the 3'UTR-only scan has always used.";
+    }
+    $("hitsnote").textContent = note;
 
     exportRows(r);
   }
@@ -292,14 +335,19 @@
   /* Viewers export the page as Markdown by copying the DOM, so hand over every row. */
   function exportRows(r) {
     var rows = r.hits.map(function (hit, k) {
-      return {
+      var row = {
         "#": String(k + 1),
         "Start": hit.start + "-" + (hit.start + 50),
-        "Score": fmt(hit.prob),
-        "Pairing": hit.duplex,
-        "bp": String(hit.nWC + hit.nGU),
-        "Window": hit.seq,
       };
+      // Keyed in column order, so the exported table matches the rendered one.
+      if (r.hasRegions) {
+        row["Region"] = (hit.region || "") + (hit.spans ? " (spans boundary)" : "");
+      }
+      row["Score"] = fmt(hit.prob);
+      row["Pairing"] = hit.duplex;
+      row["bp"] = String(hit.nWC + hit.nGU);
+      row["Window"] = hit.seq;
+      return row;
     });
     window.__exportRows = rows;
   }
@@ -321,8 +369,16 @@
       ready = true;
       mirnaNames = m.mirnaNames;
       symbols = m.symbols.slice().sort();
+      // What is actually published decides the wording and the Region column: the worker
+      // prefers transcripts.json over genes.json, so dropping in a whole-mRNA build
+      // switches the page over with no edit here.
+      if (m.hasRegions) {
+        $("regionhead").hidden = false;
+        $("run").textContent = "Scan transcript";
+      }
       $("dbline").innerHTML = m.nGenes.toLocaleString() + " genes (" +
-        esc(m.transcriptSet) + " 3\u2032UTRs, hg38/" + esc(m.annotation.replace(/\.gtf\.gz$/, "")) +
+        esc(m.transcriptSet) + (m.hasRegions ? " spliced mRNAs" : " 3\u2032UTRs") +
+        ", hg38/" + esc(m.annotation.replace(/\.gtf\.gz$/, "")) +
         ") \u00b7 " + m.nMirnas.toLocaleString() + " mature miRNAs \u00b7 model runs in this browser";
       $("run").disabled = false;
       status("Ready.");

@@ -50,6 +50,16 @@ let symIndex = null;     // upper-case symbol/ENSG/ENST -> row in genes
 
 function post(type, payload) { self.postMessage({ type, ...payload }); }
 
+/** True when the published index carries CDS boundaries, i.e. a whole-mRNA build. */
+function hasRegions() {
+  return !!(genes && genes.cds_start && genes.cds_end);
+}
+
+/** Blob file stem named by the index; "utr3" for an index written before the field. */
+function blobStem() {
+  return String((genes && genes.blob) || "utr3.bin").replace(/\.bin$/, "");
+}
+
 /* ---------------------------------------------------------------- loading */
 
 async function fetchJSON(path) {
@@ -58,12 +68,28 @@ async function fetchJSON(path) {
   return r.json();
 }
 
+/** The published index, preferring the whole-mRNA build when one is deployed.
+ *
+ * build_utr_db.py writes transcripts.json for --region transcript and genes.json for
+ * --region utr3, under deliberately different names so both can sit in data/ at once.
+ * Trying the wider one first means dropping in tx.bin + transcripts.json switches the app
+ * over with no code change, and removing them switches it back.
+ */
+async function loadIndex() {
+  try {
+    const r = await fetch("data/transcripts.json");
+    if (r.ok) return await r.json();
+  } catch (e) { /* fall through to the 3'UTR index */ }
+  return fetchJSON("data/genes.json");
+}
+
 async function load() {
   post("progress", { stage: "Loading gene database" });
-  genes = await fetchJSON("data/genes.json");
+  genes = await loadIndex();
   post("progress", { stage: "Loading miRBase table" });
   mirnas = (await fetchJSON("data/mirnas.json")).mirna;
-  post("progress", { stage: "Loading 3'UTR sequences" });
+  post("progress", { stage: hasRegions() ? "Loading transcript sequences"
+                                         : "Loading 3'UTR sequences" });
   blob = await loadBlob(expectedBlobBytes());
   post("progress", { stage: "Starting the model" });
   session = await ort.InferenceSession.create(await loadModelBytes(), {
@@ -83,6 +109,9 @@ async function load() {
     nMirnas: Object.keys(mirnas).length,
     annotation: genes.annotation,
     transcriptSet: genes.transcript_set,
+    // "utr3" or "transcript"; an index predating the region field is a 3'UTR build.
+    scanRegion: genes.region || "utr3",
+    hasRegions: hasRegions(),
     hasExpected: !!expected,
     mirnaNames: Object.keys(mirnas),
     symbols: genes.symbol,
@@ -113,22 +142,23 @@ function expectedBlobBytes() {
 }
 
 async function loadBlob(wantBytes) {
+  const stem = blobStem();                      // "utr3" or "tx", per the index
   try {
-    const r = await fetch("data/utr3.bin");
+    const r = await fetch(`data/${stem}.bin`);
     if (r.ok) {
       const buf = new Uint8Array(await r.arrayBuffer());
       if (buf.length === wantBytes) return buf;
-      console.warn(`utr3.bin is ${buf.length} bytes, expected ${wantBytes}; using base64.`);
+      console.warn(`${stem}.bin is ${buf.length} bytes, expected ${wantBytes}; using base64.`);
     }
   } catch (e) { /* fall through to the base64 copy */ }
 
-  const r2 = await fetch("data/utr3.b64.txt");
+  const r2 = await fetch(`data/${stem}.b64.txt`);
   if (!r2.ok) throw new Error(
-    `Could not load the 3'UTR sequences: data/utr3.bin failed its size check and ` +
-    `data/utr3.b64.txt returned HTTP ${r2.status}.`);
+    `Could not load the sequences: data/${stem}.bin failed its size check and ` +
+    `data/${stem}.b64.txt returned HTTP ${r2.status}.`);
   const buf = b64ToBytes((await r2.text()).trim());
   if (buf.length !== wantBytes) throw new Error(
-    `data/utr3.b64.txt decoded to ${buf.length} bytes, expected ${wantBytes}. ` +
+    `data/${stem}.b64.txt decoded to ${buf.length} bytes, expected ${wantBytes}. ` +
     `The sequence database and the gene index are from different builds.`);
   return buf;
 }
@@ -199,6 +229,47 @@ function getGene(query) {
     row: i, symbol: genes.symbol[i], ensg: genes.ensg[i], enst: genes.enst[i],
     chrom: genes.chrom[i], strand: genes.strand[i], length: genes.length[i],
     seq: withNs(unpack2bit(genes.offset[i], genes.length[i]), genes.enst[i]),
+    // Absent in a 3'UTR-only build, in which case every window is 3'UTR by construction.
+    cdsStart: genes.cds_start ? genes.cds_start[i] : null,
+    cdsEnd: genes.cds_end ? genes.cds_end[i] : null,
+  };
+}
+
+/* --------------------------------------------------------------- regions
+ *
+ * Only meaningful for a whole-mRNA build. Boundaries come from the index as 0-based
+ * half-open transcript coordinates, so the three regions are [0, cdsStart),
+ * [cdsStart, cdsEnd) and [cdsEnd, length).
+ *
+ * Note the stop codon sits on the 3'UTR side of cdsEnd: GENCODE carries stop_codon as a
+ * feature separate from CDS, and build_utr_db.py keeps the boundary consistent with the
+ * repo's own utr3() -- which is the same 3'UTR the 3'UTR-only build has always scanned.
+ * So the first three bases of a 3'UTR are a stop codon, and a CDS length measured here is
+ * three shorter than RefSeq's.
+ *
+ * A 50-nt window is not obliged to sit inside one region. Rather than forcing a straddling
+ * window into whichever region holds its midpoint -- an arbitrary call that would silently
+ * file CDS sequence under 3'UTR -- the label names every region the window touches, and
+ * `spans` says it touched more than one.
+ */
+const REGION_5 = "5'UTR", REGION_CDS = "CDS", REGION_3 = "3'UTR";
+
+function regionOf(lo, hi, cdsStart, cdsEnd) {
+  if (cdsStart === null || cdsEnd === null) {
+    return { region: REGION_3, spans: false, parts: [[REGION_3, hi - lo]] };
+  }
+  const parts = [];
+  const cut = (a, b, name) => {
+    const n = Math.min(hi, b) - Math.max(lo, a);
+    if (n > 0) parts.push([name, n]);
+  };
+  cut(0, cdsStart, REGION_5);
+  cut(cdsStart, cdsEnd, REGION_CDS);
+  cut(cdsEnd, Infinity, REGION_3);
+  return {
+    region: parts.map((p) => p[0]).join(" / "),
+    spans: parts.length > 1,
+    parts,
   };
 }
 
@@ -323,7 +394,7 @@ async function scan({ mirnaName, mirnaSeq, geneQuery, stride, threshold }) {
   const g = getGene(geneQuery);
   if (!g) { post("error", { message: `No gene matching "${geneQuery}". Try a HGNC symbol (TP53), an Ensembl gene (ENSG00000141510) or a MANE transcript (ENST00000269305).` }); return; }
   const starts = tile(g.length, stride);
-  if (!starts.length) { post("error", { message: `${g.symbol} has a ${g.length} nt 3'UTR, shorter than the model's 50 nt window.` }); return; }
+  if (!starts.length) { post("error", { message: `${g.symbol} has a ${g.length} nt ${hasRegions() ? "mRNA" : "3'UTR"}, shorter than the model's 50 nt window.` }); return; }
 
   const t0 = performance.now();
   const probs = await scoreWindows(mirnaSeq, g.seq, starts, (done, total) =>
@@ -335,6 +406,7 @@ async function scan({ mirnaName, mirnaSeq, geneQuery, stride, threshold }) {
     const lo = starts[i];
     const seq = g.seq.substr(lo, WIN);
     return Object.assign({ start: lo, prob: probs[i], seq },
+                         regionOf(lo, lo + WIN, g.cdsStart, g.cdsEnd),
                          duplexFor(mirnaSeq, seq));
   }).sort((a, b) => b.prob - a.prob);
 
@@ -344,8 +416,10 @@ async function scan({ mirnaName, mirnaSeq, geneQuery, stride, threshold }) {
 
   post("result", {
     gene: { symbol: g.symbol, ensg: g.ensg, enst: g.enst, chrom: g.chrom,
-            strand: g.strand, length: g.length },
+            strand: g.strand, length: g.length,
+            cdsStart: g.cdsStart, cdsEnd: g.cdsEnd },
     mirna: { name: mirnaName, seq: mirnaSeq },
+    hasRegions: hasRegions(),
     stride, threshold, ms,
     starts: Array.from(starts), probs: Array.from(probs),
     median: sorted[sorted.length >> 1], mean: sum / probs.length, max,

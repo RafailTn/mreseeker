@@ -15,8 +15,24 @@ choice here, because a user asking about "TP53" means the canonical isoform, and
 longest-isoform UTR would quietly report sites in sequence most cells never transcribe.
 The cost is coverage: 18.6k genes instead of 19.5k, and no isoform choice.
 
+Scan space: ``--region utr3`` (default) packs the 3'UTR alone, as it always has.
+``--region transcript`` packs the whole spliced mRNA -- 5'UTR + CDS + 3'UTR -- and records
+the CDS boundary per transcript so the client can label each window's region. That is a
+wider net than the convention: TargetScan and DIANA-microT both report against one
+representative 3'UTR per gene. It is defensible here because the repo's own evaluation
+already measures the model inside coding sequence, where most of the observed sites are:
+``results/viral_evaluation.csv`` stratum ``region_CDS`` carries 7,594 of KSHV's 10,877
+positives and 19,925 of EBV SNU719's 37,571, at twin AUC 0.803 and 0.794 against 0.852 in
+the 3'UTR -- a few points lower, and still far above TargetScanCnn's 0.668 and 0.635.
+**5'UTR windows are not characterised at all**: no stratum covers them, so a client that
+scans the whole mRNA must say so rather than imply the same footing.
+The gene locus is deliberately not offered. Introns are spliced out before AGO2 reaches
+the message, and packing them would cost 284.6 MB against 17.6 for the mRNA.
+
 Output (to ``--out``, default ``docs/data`` -- GitHub Pages serves ``docs/`` at the repo
-root, so the built site lives there rather than under ``src/``)
+root, so the built site lives there rather than under ``src/``). The two regions write
+different names on purpose, so both datasets can sit side by side and a transcript build
+cannot silently replace the 3'UTR data a deployed page already points at.
 
 * ``utr3.bin``     -- 2-bit packed (A=0 C=1 G=2 T=3), all 3'UTRs concatenated, 4 nt/byte.
 * ``utr3.b64.txt`` -- the same bytes, base64, for hosts that serve no ``.bin`` extension
@@ -27,17 +43,30 @@ root, so the built site lives there rather than under ``src/``)
 * ``genes.json``   -- parallel arrays: symbol, ENSG, ENST, nt offset, nt length, chrom,
                       strand, and the N-exception runs (2-bit cannot encode N; the few
                       ambiguous bases are listed and restored as N on the client, which
-                      maps them to the model's pad index exactly as training did).
+                      maps them to the model's pad index exactly as training did). Also
+                      ``region`` and ``blob``, naming what was packed and which file holds
+                      it, so the client reads the layout rather than assuming it.
+* ``tx.bin`` / ``tx.b64.txt`` / ``transcripts.json``
+                      -- the ``--region transcript`` equivalents. The index carries the
+                      same arrays plus ``cds_start`` and ``cds_end``, 0-based half-open
+                      into the spliced mRNA, so the three regions are ``[0, cds_start)``,
+                      ``[cds_start, cds_end)`` and ``[cds_end, length)``.
 * ``mirnas.json``  -- miRBase mature name -> sequence, from the repo's own table.
 
 Both JSONs are also written ``.gz``; serve whichever the host supports.
 
-    python3 src/webapp/build_utr_db.py            # needs GENCODE_GTF + HG38 on disk
+    python3 src/webapp/build_utr_db.py                        # 3'UTR, as before
+    python3 src/webapp/build_utr_db.py --region transcript    # whole spliced mRNA
+                                                  # both need GENCODE_GTF + HG38 on disk
 
 Verification: every packed sequence is unpacked again and compared byte-for-byte with
 the sequence cut from the genome, and the script aborts on the first mismatch. A silent
 strand or offset error here would be invisible in the app -- it would just score the
-wrong sequence confidently -- so the check is not optional.
+wrong sequence confidently -- so the check is not optional. In transcript mode the CDS
+boundary gets its own pass, checked against the independently derived ``utr3_seq`` rather
+than against itself: the packed mRNA from ``cds_end`` on must equal the 3'UTR base for
+base, or the build fails. A boundary off by one would mislabel the region of every window
+downstream of it.
 """
 from __future__ import annotations
 
@@ -84,6 +113,35 @@ def utr3_seq(t, fa: Fasta) -> str:
     return "".join(parts).upper()
 
 
+def transcript_seq(t, fa: Fasta) -> str:
+    """The whole spliced mRNA of *t*, 5'->3': 5'UTR + CDS + 3'UTR, introns removed.
+
+    ``t.exons`` is already in transcript order after ``finalise()``, so this is the same
+    concatenation ``Transcript.spliced`` performs window by window -- the sequence AGO2
+    actually sees, which is why the gene locus is not an option here: an intron is spliced
+    out before the complex ever reaches the message.
+    """
+    parts = [fa.fetch(t.chrom, lo, hi) if t.strand == "+"
+             else revcomp(fa.fetch(t.chrom, lo, hi)) for lo, hi in t.exons]
+    return "".join(parts).upper()
+
+
+def cds_bounds(t) -> tuple[int, int]:
+    """CDS extent as a 0-based half-open span of **transcript** coordinates.
+
+    ``cds_lo``/``cds_hi`` bound the CDS genomically, so which end is the start codon
+    depends on the strand. Returned as ``[start, end)`` into the spliced mRNA, which makes
+    the three regions a client can label simply ``[0, start)``, ``[start, end)`` and
+    ``[end, length)``.
+    """
+    g_start = t.cds_lo if t.strand == "+" else t.cds_hi - 1
+    g_end = t.cds_hi - 1 if t.strand == "+" else t.cds_lo
+    a, b = t.to_transcript(g_start), t.to_transcript(g_end)
+    if a is None or b is None:
+        raise ValueError("CDS bound falls outside the exons")
+    return a - 1, b
+
+
 def pack2bit(seq: str) -> tuple[bytearray, list[list[int]]]:
     """2-bit pack *seq*, returning ``(bytes, n_runs)``.
 
@@ -126,7 +184,20 @@ def main() -> int:
     ap.add_argument("--mirbase", default=str(ROOT / "data" / "mirbase_mature_hg38.tsv"))
     ap.add_argument("--out", default=str(ROOT / "docs" / "data"),
                     help="Served data directory (GitHub Pages serves docs/ at the repo root).")
+    ap.add_argument("--region", choices=("utr3", "transcript"), default="utr3",
+                    help="What to pack per transcript. utr3 (default): the 3'UTR only, "
+                         "written as utr3.bin + genes.json -- the historical output, same "
+                         "sequence and same arrays as before (genes.json gains only the two "
+                         "descriptive keys region and blob). transcript: the whole spliced mRNA, written as "
+                         "tx.bin + transcripts.json with CDS boundaries, so the client can "
+                         "scan and label 5'UTR / CDS / 3'UTR. The two sets of files have "
+                         "different names on purpose: a transcript build must not silently "
+                         "replace the 3'UTR data a deployed page is already pointing at.")
     a = ap.parse_args()
+    whole = a.region == "transcript"
+    # Names kept apart so both datasets can sit in docs/data at once.
+    blob_stem = "tx" if whole else "utr3"
+    index_name = "transcripts.json" if whole else "genes.json"
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -140,20 +211,36 @@ def main() -> int:
     fa = Fasta(a.genome) if a.genome else Fasta()
 
     sym, ensg, enst, off, ln, chrom, strand = [], [], [], [], [], [], []
+    cds_start, cds_end = [], []
     nruns: dict[str, list[list[int]]] = {}
     blob = bytearray()
     n_nt = 0
-    skipped_short = skipped_nocds = 0
+    skipped_short = skipped_nocds = skipped_cds = 0
 
     for tid in sorted(mane):
         t = tx.tx.get(tid)
         if t is None or t.cds_lo is None:
             skipped_nocds += 1
             continue
-        seq = utr3_seq(t, fa)
+        seq = transcript_seq(t, fa) if whole else utr3_seq(t, fa)
         if len(seq) < WIN:
             skipped_short += 1
             continue
+        if whole:
+            # A transcript whose CDS cannot be placed in spliced space is dropped rather
+            # than packed with a guessed boundary: an off-by-one here would mislabel every
+            # window's region, which is worse than the gene being absent.
+            try:
+                c0, c1 = cds_bounds(t)
+            except ValueError:
+                skipped_cds += 1
+                continue
+            want_utr3 = sum(hi - lo for lo, hi in t.utr3())
+            if not (0 <= c0 < c1 <= len(seq)) or len(seq) - c1 != want_utr3:
+                skipped_cds += 1
+                continue
+            cds_start.append(c0)
+            cds_end.append(c1)
         # The blob is nt-addressed but byte-packed, so each sequence starts on a byte
         # boundary (offset multiple of 4); the padding waste is <= 3 nt per gene.
         while n_nt % 4:
@@ -173,15 +260,17 @@ def main() -> int:
         strand.append(t.strand)
         n_nt += len(seq)
 
+    what = "mRNA" if whole else "UTR"
     print(f"  kept {len(sym)} genes, {n_nt} nt, blob {len(blob)/1e6:.2f} MB "
-          f"(skipped: {skipped_short} UTR<{WIN}nt, {skipped_nocds} no CDS/absent)")
+          f"(skipped: {skipped_short} {what}<{WIN}nt, {skipped_nocds} no CDS/absent"
+          + (f", {skipped_cds} CDS unplaceable" if whole else "") + ")")
     print(f"  {len(nruns)} genes carry non-ACGT bases")
 
     print("verifying every packed sequence against the genome ...", flush=True)
     bad = 0
     for i, tid in enumerate(enst):
         t = tx.tx[tid]
-        want = utr3_seq(t, fa)
+        want = transcript_seq(t, fa) if whole else utr3_seq(t, fa)
         got = unpack2bit(blob, off[i], ln[i])
         # restore N runs before comparing
         if tid in nruns:
@@ -201,16 +290,41 @@ def main() -> int:
         return 1
     print(f"  OK: all {len(enst)} sequences round-trip exactly")
 
-    (out / "utr3.bin").write_bytes(bytes(blob))
+    if whole:
+        # The region labels are only worth shipping if the boundary is right, so check it
+        # against the independently derived 3'UTR rather than against itself: the tail of
+        # the packed mRNA from cds_end on must BE utr3_seq, base for base.
+        print("verifying CDS boundaries against utr3_seq ...", flush=True)
+        badc = 0
+        for i, tid in enumerate(enst):
+            t = tx.tx[tid]
+            tail = transcript_seq(t, fa)[cds_end[i]:]
+            if tail != utr3_seq(t, fa):
+                badc += 1
+                if badc <= 3:
+                    print(f"  CDS MISMATCH {tid} ({t.gene_name})")
+            if i % 4000 == 0:
+                print(f"  {i}/{len(enst)}", flush=True)
+        if badc:
+            print(f"FAILED: {badc} CDS boundaries disagree with utr3_seq", file=sys.stderr)
+            return 1
+        print(f"  OK: all {len(enst)} CDS boundaries place the 3'UTR exactly")
+
+    (out / f"{blob_stem}.bin").write_bytes(bytes(blob))
     # Published form: see the module docstring on why base64 rather than the raw bytes.
-    (out / "utr3.b64.txt").write_text(base64.b64encode(bytes(blob)).decode("ascii"))
+    (out / f"{blob_stem}.b64.txt").write_text(base64.b64encode(bytes(blob)).decode("ascii"))
 
     genes = {"win": WIN, "assembly": "hg38", "annotation": Path(a.gtf).name,
-             "transcript_set": "MANE Select",
+             "transcript_set": "MANE Select", "region": a.region, "blob": f"{blob_stem}.bin",
              "symbol": sym, "ensg": ensg, "enst": enst,
              "offset": off, "length": ln, "chrom": chrom, "strand": strand,
              "n_runs": nruns}
-    _write_json(out / "genes.json", genes)
+    if whole:
+        # 0-based half-open into the spliced mRNA: 5'UTR = [0, cds_start),
+        # CDS = [cds_start, cds_end), 3'UTR = [cds_end, length).
+        genes["cds_start"] = cds_start
+        genes["cds_end"] = cds_end
+    _write_json(out / index_name, genes)
 
     mir = {}
     with open(a.mirbase) as fh:

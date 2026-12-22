@@ -156,6 +156,14 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-spa
 .pill.site { background: var(--signal-soft); color: var(--signal); border-color: var(--signal); }
 .pill.none { background: transparent; color: var(--muted); border-color: var(--line); }
 
+/* Region label. Quieter than .pill: it is context for the hit, not a verdict on it.
+   .warn marks a 5'UTR window, which no evaluation stratum covers. */
+.region {
+  font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.02em;
+  color: var(--muted); white-space: nowrap; cursor: help;
+}
+.region.warn { color: var(--accent); }
+
 .note { color: var(--muted); font-size: 0.8125rem; }
 .note strong { color: var(--ink); }
 
@@ -256,7 +264,8 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-spa
         <table id="hits">
           <thead>
             <tr>
-              <th>#</th><th>Start</th><th>Score</th><th>Pairing</th><th>bp</th>
+              <th>#</th><th>Start</th><th id="regionhead" hidden>Region</th>
+              <th>Score</th><th>Pairing</th><th>bp</th>
               <th>Window (5&prime;&rarr;3&prime;, mRNA sense)</th>
             </tr>
           </thead>
