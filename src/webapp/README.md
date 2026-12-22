@@ -213,12 +213,12 @@ Served payload is about 28 MB up front: the onnxruntime wasm binary (14.8 MB), t
 blob (8.5 MB), the two gene indexes (1.3 + 1.5 MB) and the model (2.3 MB). A transcript
 scan adds `tx.bin` (17.8 MB) the first time it is used. Cached after the first visit.
 
-## Two hosts, one page
+## Two kinds of host, one page
 
 `build_utr_db.py` and `export_onnx.py` each write their output twice: the raw bytes, and a
-base64 `.txt` copy. GitHub Pages serves every extension and gets the raw files. The
-claude.ai artifact host serves a fixed list of extensions that includes neither `.bin` nor
-`.onnx`, so there the same page falls back to the base64 copies, at +33% transfer.
+base64 `.txt` copy. GitHub Pages serves every extension and gets the raw files. A host that
+serves only a fixed list of extensions, `.bin` and `.onnx` among the ones it will not,
+gets the base64 copies of the same bytes instead, at +33% transfer.
 
 `scan-worker.js` tries the raw file first and falls back on failure — but **not** on
 `!response.ok` alone. A host that answers an unknown path with its own `index.html`

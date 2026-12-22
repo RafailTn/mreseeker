@@ -96,8 +96,8 @@ def main() -> int:
         opset_version=a.opset, dynamo=False,
     )
     print(f"wrote {out} ({out.stat().st_size/1e6:.2f} MB)")
-    # Fallback form for hosts that serve no .onnx extension (the claude.ai artifact host
-    # is one): the page fetches base64 and hands the bytes to InferenceSession.create().
+    # Fallback form for a host that serves no .onnx extension: the page fetches base64
+    # and hands the bytes to InferenceSession.create().
     # Costs 33% (2.3 -> 3.1 MB). GitHub Pages serves the .onnx directly and the worker
     # prefers it, so this copy is not tracked in git.
     b64 = out.with_name(out.stem + ".onnx.b64.txt")

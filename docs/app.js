@@ -316,14 +316,6 @@
     g.textAlign = "center";
     g.fillText("position in " + (r.space === "mRNA" ? "mRNA" : "3\u2032UTR"),
                padL + iw / 2, h - padB / 2);
-
-    $("tracknote").textContent =
-      "One point per 50-nt window, plotted at the window midpoint. Dashed line is the " +
-      fmt(r.threshold, 2) + " cut; filled dots are the peaks listed below." +
-      (bands.length > 1
-        ? " Dashed verticals are the region boundaries and the shaded span is the CDS; " +
-          "the stop codon falls on the 3\u2032UTR side of the CDS, not inside it."
-        : "");
   }
 
   /** The regions of the scanned sequence as [lo, hi) spans, 5'->3'. Empty for a 3'UTR. */
@@ -394,62 +386,16 @@
       tb.appendChild(tr);
     });
 
-    var nonCanon = r.hits.filter(function (h) { return !canonical(h.duplex); }).length;
-    var note = r.hits.length
-      ? "Local maxima at or above " + fmt(r.threshold, 2) + ", no two within 25 nt. " +
-        nonCanon + " of " + r.hits.length + " have no canonical seed helix. " +
-        "Pairing is decoded from the sequence pair, not from the model: it says how these " +
-        "two strands can pair, not which bases the network used."
-      : "No window reached " + fmt(r.threshold, 2) + ". Lower the cut to see the ranking anyway.";
-    if (r.hasRegions && r.hits.length) {
-      var tally = {}, spans = 0, utr5 = 0;
-      r.hits.forEach(function (h) {
-        tally[h.region] = (tally[h.region] || 0) + 1;
-        if (h.spans) spans++;
-        if ((h.region || "").indexOf("5'UTR") >= 0) utr5++;
-      });
-      note += " By region: " + Object.keys(tally).map(function (kk) {
-        return tally[kk] + " " + kk;
-      }).join(", ") + ".";
-      if (spans) note += " \u2020 marks the " + spans + " window" + (spans > 1 ? "s" : "") +
-                         " crossing a boundary; hover for the split.";
-      if (utr5) note += " 5'UTR windows are uncharacterised: the evaluation covers 3'UTR " +
-                        "and CDS only.";
-      note += " The stop codon counts as the first three bases of the 3'UTR, matching the " +
-              "annotation the 3'UTR-only scan has always used.";
-    }
-    $("hitsnote").textContent = note;
-
-    exportRows(r);
+    // The only line left: an empty table looks like a failure otherwise, and the cut that
+    // emptied it is the one control that fixes it. Everything else the table itself says.
+    $("hitsnote").hidden = r.hits.length > 0;
+    $("hitsnote").textContent = r.hits.length ? "" :
+      "No window reached " + fmt(r.threshold, 2) + ". Lower the cut to see the ranking anyway.";
   }
 
   function esc(s) {
     return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
-
-  /* Viewers export the page as Markdown by copying the DOM, so hand over every row. */
-  function exportRows(r) {
-    var rows = r.hits.map(function (hit, k) {
-      var row = {
-        "#": String(k + 1),
-        "Start": hit.start + "-" + (hit.start + 50),
-      };
-      // Keyed in column order, so the exported table matches the rendered one.
-      if (r.hasRegions) {
-        row["Region"] = (hit.region || "") + (hit.spans ? " (spans boundary)" : "");
-      }
-      row["Score"] = fmt(hit.prob);
-      row["Pairing"] = hit.duplex;
-      row["bp"] = String(hit.nWC + hit.nGU);
-      row["Window"] = hit.seq;
-      return row;
-    });
-    window.__exportRows = rows;
-  }
-
-  addEventListener("claude:export", function (e) {
-    if (window.__exportRows) e.detail.setRows("#hits", window.__exportRows);
-  });
 
   /* ---------------------------------------------------------------- wiring */
 
@@ -476,16 +422,6 @@
       Object.keys(BUTTON).forEach(function (id) {
         $(BUTTON[id]).hidden = !modeInfo(id);
       });
-      var tx = modeInfo("tx");
-      if (tx) {
-        $("runhint").hidden = false;
-        $("runhint").textContent =
-          "The 3\u2032UTR is what TargetScan and DIANA-microT report against. The " +
-          "transcript scan adds the 5\u2032UTR and CDS, fetches " + mb(tx.bytes) +
-          " of sequence the first time, and labels each window's region \u2014 5\u2032UTR " +
-          "windows are not covered by any evaluation stratum.";
-      }
-
       $("dbline").innerHTML = modes.map(function (d) {
         return d.nGenes.toLocaleString() + " " +
           (d.space === "mRNA" ? "spliced mRNAs" : "3\u2032UTRs");

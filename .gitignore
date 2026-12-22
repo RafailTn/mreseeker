@@ -101,10 +101,9 @@ permutation_importance.tsv
 # only what is committed, and rebuilding docs/data/ needs hg38, which no visitor
 # has - that is the whole reason the built files live in git here.
 #
-# The two base64 copies are the exception. They exist only for hosts that serve
-# no .bin or .onnx extension (the claude.ai artifact host), hold the same bytes
-# as the files beside them, and are rewritten by build_utr_db.py and
-# export_onnx.py whenever those run. Tracking them would store the same data
+# The two base64 copies are the exception. They exist only for a host that serves
+# no .bin or .onnx extension, hold the same bytes as the files beside them, and
+# are rewritten by build_utr_db.py and export_onnx.py whenever those run. Tracking them would store the same data
 # twice; scan-worker.js reaches for them only when the raw file fails its check.
 docs/data/utr3.b64.txt
 docs/data/tx.b64.txt

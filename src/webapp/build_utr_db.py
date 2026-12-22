@@ -35,8 +35,8 @@ different names on purpose, so both datasets can sit side by side and a transcri
 cannot silently replace the 3'UTR data a deployed page already points at.
 
 * ``utr3.bin``     -- 2-bit packed (A=0 C=1 G=2 T=3), all 3'UTRs concatenated, 4 nt/byte.
-* ``utr3.b64.txt`` -- the same bytes, base64, for hosts that serve no ``.bin`` extension
-                      (the claude.ai artifact host is one). Costs 33% in transfer
+* ``utr3.b64.txt`` -- the same bytes, base64, for a host that serves no ``.bin``
+                      extension. Costs 33% in transfer
                       (8.5 -> 11.3 MB) and one chunked ``atob`` on load. GitHub Pages
                       serves ``utr3.bin`` directly, and ``scan-worker.js`` prefers it;
                       this file is the fallback, and is not tracked in git.

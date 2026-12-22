@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MRESeeker 3′UTR scan</title>
-<meta name="claude:search" content="A browser tool that scores candidate microRNA binding sites along a human gene's 3'UTR with the MRESeeker convolutional neural network. You pick a miRNA by miRBase name or paste its mature sequence, name a gene by symbol, Ensembl gene or transcript id, and it scores every 50-nt window of that gene's MANE Select 3'UTR and ranks them, showing the miRNA/target duplex decoded for each one: which bases pair, including G.U wobbles and bulges. A second button scans the whole spliced mRNA instead -- 5'UTR, CDS and 3'UTR -- and labels each reported window's region. The model runs entirely in the browser; a score track and a hits table show where the high-scoring windows fall. Similar to a TargetScan or miRDB site lookup, but running a trained CLASH-based CNN locally.">
+<title>MRESeeker</title>
+<meta name="description" content="A browser tool that scores candidate microRNA binding sites along a human gene's 3'UTR with the MRESeeker convolutional neural network. You pick a miRNA by miRBase name or paste its mature sequence, name a gene by symbol, Ensembl gene or transcript id, and it scores every 50-nt window of that gene's MANE Select 3'UTR and ranks them, showing the miRNA/target duplex decoded for each one: which bases pair, including G.U wobbles and bulges. A second button scans the whole spliced mRNA instead -- 5'UTR, CDS and 3'UTR -- and labels each reported window's region. The model runs entirely in the browser; a score track and a hits table show where the high-scoring windows fall. Similar to a TargetScan or miRDB site lookup, but running a trained CLASH-based CNN locally.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@600&display=swap" rel="stylesheet">
@@ -190,7 +190,7 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-spa
 
 <header>
   <div class="titlerow">
-    <h1>MRESeeker 3′UTR scan</h1>
+    <h1>MRESeeker</h1>
     <p class="sub" id="dbline">Loading the model and sequence database&hellip;</p>
   </div>
 </header>
@@ -240,7 +240,6 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-spa
         <button id="run" disabled>Scan 3&prime;UTR</button>
         <button id="runtx" class="alt" disabled hidden>Scan transcript</button>
       </div>
-      <p class="hint" id="runhint" hidden></p>
       <p id="status">Starting&hellip;</p>
       <div class="bar"><i id="barfill"></i></div>
     </div>
@@ -258,7 +257,6 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-spa
     <div class="panel" id="trackpanel" hidden>
       <h2 id="trackhead">Score along the 3&prime;UTR</h2>
       <canvas id="track"></canvas>
-      <p class="note" id="tracknote"></p>
     </div>
 
     <div class="panel" id="hitspanel" hidden>

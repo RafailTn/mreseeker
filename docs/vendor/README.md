@@ -12,9 +12,9 @@ licensed, (c) Microsoft Corporation. See https://github.com/microsoft/onnxruntim
 
 ## Why self-hosted
 
-The claude.ai artifact host's content security policy blocks `fetch` to other origins, and
-onnxruntime fetches its `.wasm` engine at startup, so a CDN-hosted runtime would load its
-loader and then fail to load its engine. Self-hosting also means the page keeps working
+A host whose content security policy blocks `fetch` to other origins breaks a CDN-hosted
+runtime: onnxruntime fetches its `.wasm` engine at startup, so the page would load the
+loader and then fail to load the engine. One of this page's two hosts is such a host. Self-hosting also means the page keeps working
 offline once the browser has cached it.
 
 ## Why the bundled ESM, and why renamed to `.js`

@@ -189,8 +189,8 @@ async function load() {
 /* ---------------------------------------------------------- two-host loading
  *
  * GitHub Pages serves every extension, so it gets the raw `.bin` and `.onnx` (8.5 + 2.3
- * MB). The claude.ai artifact host serves a fixed list that includes neither, so there
- * the same page falls back to the base64 `.txt` copies (11.3 + 3.1 MB).
+ * MB). A host that serves only a fixed list of extensions, including neither of those,
+ * gets the base64 `.txt` copies of the same bytes instead (11.3 + 3.1 MB).
  *
  * The fallback cannot be triggered by `!r.ok` alone. A host that answers an unknown path
  * with its own index.html returns HTTP 200, and those bytes would unpack into plausible
@@ -274,8 +274,8 @@ async function loadBlob(db) {
   if (!r2.ok) throw new Error(
     `Could not load the sequences: data/${stem}.bin failed its size check and ` +
     `data/${stem}.b64.txt returned HTTP ${r2.status}.`);
-  // Read as bytes, not .text(), so this path reports progress too: it is the one the
-  // artifact host always takes, and there the blob is a third larger again.
+  // Read as bytes, not .text(), so this path reports progress too: on a host that
+  // serves no .bin it is the only path, and there the blob is a third larger again.
   const b64 = new TextDecoder().decode(await readWithProgress(r2, onBytes));
   const buf = b64ToBytes(b64.trim());
   if (buf.length !== wantBytes) throw new Error(
