@@ -5,9 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MRESeeker</title>
 <meta name="description" content="A browser tool that scores candidate microRNA binding sites along a human gene's 3'UTR with the MRESeeker convolutional neural network. You pick a miRNA by miRBase name or paste its mature sequence, name a gene by symbol, Ensembl gene or transcript id, and it scores every 50-nt window of that gene's MANE Select 3'UTR and ranks them, showing the miRNA/target duplex decoded for each one: which bases pair, including G.U wobbles and bulges. A second button scans the whole spliced mRNA instead -- 5'UTR, CDS and 3'UTR -- and labels each reported window's region. The model runs entirely in the browser; a score track and a hits table show where the high-scoring windows fall. Similar to a TargetScan or miRDB site lookup, but running a trained CLASH-based CNN locally.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@600&display=swap" rel="stylesheet">
 <style>
 /* Layout: a fixed control column beside a scrolling results column; one column on phones.
    Palette: cool slate neutrals biased toward the teal accent, with amber reserved for
@@ -24,9 +21,16 @@
   --signal: #a65b12;
   --signal-soft: #fbeedd;
   --track: #e5ecec;
-  --display: "IBM Plex Serif", Georgia, serif;
-  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  /* miRBase's stacks, which are Bootstrap 4's defaults: the system sans for everything,
+     and SFMono/Menlo/Consolas for sequence. Nothing is downloaded, so the page renders in
+     one pass with no flash of fallback text, and it needs no cross-origin request -- which
+     the host that blocks those (see docs/vendor/README.md) would have refused anyway.
+     --display points at the same stack: no comparable tool sets headings in a serif. */
+  --display: var(--body);          /* one line to put a display face back */
+  --body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+             "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji",
+             "Segoe UI Symbol", "Noto Color Emoji";
+  --mono: SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
