@@ -179,6 +179,62 @@
   /** Canonical seed classes keep the emphasised pill; seedless/centered/3' do not. */
   function canonical(label) { return /(^|\.)\d?mer|offset6mer/.test(String(label)); }
 
+  /* Plain readings of the binding-type labels, for the pill's hover text.
+   *
+   * The labels themselves are not renamed. 8mer, 7mer-A1, offset 6mer, centered and
+   * 3' compensatory are the field's vocabulary and this repo's own column values, so a
+   * reader who learns a friendlier word here could not search for it, match it to a
+   * TargetScan output, or join it to results/. The gloss explains the term instead of
+   * replacing it, and the copied table still carries the raw token.
+   *
+   * duplex.js builds a label as a base type plus optional .GU / .3prime / .bulge
+   * suffixes, so this parses rather than looks up: 7mer.GU.bulge is a reachable label.
+   * No gloss may contain a double quote -- esc() escapes & < > only, and these go into a
+   * title attribute.
+   */
+  var BASE_GLOSS = {
+    "9mer": "all nine of miRNA positions 1\u20139 pair with the target",
+    "8mer": "eight consecutive base pairs, starting in the seed (miRNA positions 2\u20138)",
+    "8mer1A": "eight consecutive base pairs from the seed, with an A opposite miRNA " +
+              "position 1",
+    "7mer": "seven consecutive base pairs, starting in the seed",
+    "7mer1A": "six consecutive base pairs from the seed, with an A opposite miRNA " +
+              "position 1",
+    "6mer": "six consecutive base pairs in the seed",
+    "5mer": "five consecutive base pairs in the seed, the shortest helix this page calls " +
+            "a seed match",
+    "offset6mer": "six consecutive base pairs, shifted to start at miRNA position 3",
+    "centered": "no seed helix: eight or more consecutive pairs across the middle of the " +
+                "miRNA, positions 5\u201316",
+    "3prime": "no seed helix: pairing begins at miRNA position 13 or later, towards the " +
+              "3\u2032 end",
+    "3prime.compensatory": "a weak seed compensated by six or more Watson\u2013Crick pairs " +
+                           "in the 3\u2032 half of the miRNA",
+    "seedless": "no seed helix, and no other recognised pairing pattern",
+  };
+
+  var SUFFIX_GLOSS = {
+    "GU": "a G\u00b7U wobble inside the seed",
+    "3prime": "three or more Watson\u2013Crick pairs in the 3\u2032 half as well",
+    "bulge": "a bulged, unpaired base inside the seed helix",
+  };
+
+  function duplexGloss(label) {
+    var parts = String(label).split(".");
+    var base = parts.shift();
+    // The only base type carrying a dot; everything after it is a suffix.
+    if (base === "3prime" && parts[0] === "compensatory") {
+      base = "3prime.compensatory";
+      parts.shift();
+    }
+    var text = BASE_GLOSS[base] ||
+      (/^\d+mer$/.test(base)
+        ? base.replace("mer", "") + " consecutive base pairs, starting in the seed"
+        : base);
+    var extra = parts.map(function (s) { return SUFFIX_GLOSS[s] || s; });
+    return text + (extra.length ? ". Plus " + extra.join(", ") : "") + ".";
+  }
+
   /** "3′UTR" or "mRNA", with a typographic prime; the worker sends the plain ASCII form. */
   function spaceLabel(r) {
     return (r && r.space === "mRNA") ? "mRNA" : "3\u2032UTR";
@@ -354,10 +410,83 @@
            (hit.spans ? " \u2020" : "") + "</span></td>";
   }
 
+  /* ------------------------------------------------------------------ sorting
+   *
+   * The table sorts; it never filters. A filter would make two screenshots of the same
+   * scan disagree about how many peaks there are, whereas a reorder hides nothing.
+   *
+   * `rank` is assigned once, when the result arrives, and is the rank by score. It is not
+   * the row's position, so a row keeps its identity under every sort and the # column is
+   * the way back to the scored order.
+   */
+  var sortKey = "score", sortDesc = true;
+
+  // Region sorts 5' to 3' along the transcript rather than alphabetically: the order a
+  // reader expects from a sequence is positional, and "3'UTR" < "5'UTR" < "CDS" is not it.
+  var REGION_RANK = { "5\u2032UTR": 0, "5'UTR": 0, "CDS": 1, "3\u2032UTR": 2, "3'UTR": 2 };
+  function regionKey(hit) {
+    var first = (hit.parts && hit.parts.length) ? hit.parts[0][0] : hit.region;
+    var k = REGION_RANK[first];
+    return k === undefined ? 9 : k;
+  }
+
+  var SORTERS = {
+    rank: function (h) { return h.rank; },
+    start: function (h) { return h.start; },
+    score: function (h) { return h.prob; },
+    bp: function (h) { return h.nWC + h.nGU; },
+    region: regionKey,
+    // Canonical seed classes first, then alphabetically inside each group: the useful
+    // grouping is "has a seed helix or not", which is also what colours the pill.
+    pairing: function (h) { return (canonical(h.duplex) ? "0" : "1") + h.duplex; },
+  };
+
+  /** The hits in display order. A copy: the result's own array stays as scored. */
+  function sortedHits(r) {
+    var key = SORTERS[sortKey] ? sortKey : "score";
+    var f = SORTERS[key];
+    return r.hits.slice().sort(function (a, b) {
+      var x = f(a), y = f(b);
+      if (x === y) return a.rank - b.rank;     // ties always in scored order
+      // The tie-break is deliberately outside the negation below: reversing it too would
+      // make two windows of equal score swap places just because the arrow flipped.
+      return (x < y ? -1 : 1) * (sortDesc ? -1 : 1);
+    });
+  }
+
+  function markSortedHeader() {
+    var ths = $("hits").querySelectorAll("th[data-sort]");
+    Array.prototype.forEach.call(ths, function (th) {
+      if (th.getAttribute("data-sort") === sortKey) {
+        th.setAttribute("aria-sort", sortDesc ? "descending" : "ascending");
+      } else {
+        th.removeAttribute("aria-sort");
+      }
+    });
+  }
+
+  function onSortClick(th) {
+    var key = th.getAttribute("data-sort");
+    if (!SORTERS[key]) return;
+    if (key === sortKey) {
+      sortDesc = !sortDesc;
+    } else {
+      sortKey = key;
+      // First click on a column opens it the way that column is usually read: highest
+      // score and most base pairs first, but earliest position and best rank first.
+      sortDesc = (key === "score" || key === "bp");
+    }
+    if (lastResult) renderHits(lastResult);
+  }
+
   function renderHits(r) {
     var tb = $("hits").querySelector("tbody");
     tb.innerHTML = "";
-    r.hits.forEach(function (hit, k) {
+    // If a transcript scan left the table sorted by Region and the next scan is a 3'UTR,
+    // the active column is not on screen; fall back rather than sort by a hidden key.
+    if (sortKey === "region" && !r.hasRegions) { sortKey = "score"; sortDesc = true; }
+    markSortedHeader();
+    sortedHits(r).forEach(function (hit) {
       var tr = document.createElement("tr");
 
       // Colour each target base by how it pairs in the decoded duplex, rather than
@@ -375,11 +504,12 @@
       if (hit.nBulge) detail += ", " + hit.nBulge + " bulged";
 
       tr.innerHTML =
-        '<td class="num">' + (k + 1) + "</td>" +
+        '<td class="num">' + hit.rank + "</td>" +
         '<td class="num">' + hit.start + "\u2013" + (hit.start + 50) + "</td>" +
         regionCell(hit, r.hasRegions) +
         '<td class="num">' + fmt(hit.prob) + "</td>" +
-        "<td>" + '<span class="pill ' + (canonical(hit.duplex) ? "site" : "none") + '">' +
+        "<td>" + '<span class="pill ' + (canonical(hit.duplex) ? "site" : "none") +
+          '" title="' + esc(duplexGloss(hit.duplex)) + '">' +
           esc(hit.duplex) + "</span></td>" +
         '<td class="num" title="' + esc(detail) + '">' + bp + "</td>" +
         '<td class="seqcell">' + seqHtml + "</td>";
@@ -456,6 +586,9 @@
       // disabled for good, with no clue why.
       try {
         lastResult = m;
+        // Rank by score, fixed now: the worker sends hits already sorted by probability,
+        // and every later sort is a view over this list, never a renumbering of it.
+        m.hits.forEach(function (h, i) { h.rank = i + 1; });
         var mi = modeInfo(m.mode);
         if (mi) mi.loaded = true;              // its sequences are in memory from now on
         // Per result, not per page: with both buttons present the column is there for one
@@ -498,6 +631,21 @@
   $("run").addEventListener("click", function () { run("utr3"); });
   $("runtx").addEventListener("click", function () { run("tx"); });
 
+  // One delegated listener on the header row, so the cells stay plain <th> elements and
+  // nothing has to be re-wired when the Region column appears or disappears. Keyboard:
+  // the cells are focusable, and Enter and Space act like a click, as a button would.
+  $("hits").querySelector("thead").addEventListener("click", function (e) {
+    var th = e.target.closest ? e.target.closest("th[data-sort]") : null;
+    if (th) onSortClick(th);
+  });
+  $("hits").querySelector("thead").addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    var th = e.target.closest ? e.target.closest("th[data-sort]") : null;
+    if (!th) return;
+    e.preventDefault();                        // Space would scroll the page
+    onSortClick(th);
+  });
+
   $("stride").addEventListener("input", function () {
     $("strideval").textContent = $("stride").value + " nt";
   });
@@ -530,8 +678,10 @@
       .concat(whole ? ["region"] : [])
       .concat(["pairing", "wc", "gu", "mm", "bulged",
                "seed_paired", "pair_lo", "pair_hi", "window_seq"]).join("\t"));
-    lastResult.hits.forEach(function (h, k) {
-      lines.push([k + 1, h.start, h.start + 50, h.prob.toFixed(4)]
+    // In the table's current order, so a copied table matches what is on screen; `rank`
+    // is the rank by score either way, which is what joins it back to the scan.
+    sortedHits(lastResult).forEach(function (h) {
+      lines.push([h.rank, h.start, h.start + 50, h.prob.toFixed(4)]
         .concat(whole ? [h.region + (h.spans ? "(spans)" : "")] : [])
         .concat([h.duplex, h.nWC, h.nGU, h.nMM, h.nBulge, h.seedPaired,
                  h.pairLo, h.pairHi, h.seq]).join("\t"));

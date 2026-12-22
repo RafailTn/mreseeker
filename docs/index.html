@@ -145,6 +145,14 @@ button.ghost { background: transparent; color: var(--accent); }
 table { border-collapse: collapse; width: 100%; font-size: 0.8125rem; }
 th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--muted); font-size: 0.75rem; font-weight: 500; white-space: nowrap; }
+/* Sortable headers. The arrow is CSS, not text, so a header keeps its own wording -- and
+   aria-sort, which drives the arrow, is the attribute a screen reader reads anyway. */
+th[data-sort] { cursor: pointer; user-select: none; -webkit-user-select: none; }
+th[data-sort]:hover, th[data-sort]:focus-visible { color: var(--ink); }
+th[data-sort]::after { content: " \2195"; opacity: 0.35; }
+th[aria-sort="ascending"]::after { content: " \2191"; opacity: 1; }
+th[aria-sort="descending"]::after { content: " \2193"; opacity: 1; }
+th[aria-sort] { color: var(--ink); }
 td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tablewrap { overflow-x: auto; }
 .seqcell { font-family: var(--mono); font-size: 0.78125rem; letter-spacing: 0.02em; white-space: nowrap; }
@@ -164,6 +172,9 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-spa
 }
 .pill.site { background: var(--signal-soft); color: var(--signal); border-color: var(--signal); }
 .pill.none { background: transparent; color: var(--muted); border-color: var(--line); }
+/* The binding type carries a plain reading as hover text; the cursor is the only thing
+   saying so, since a title attribute is otherwise invisible until pointed at. */
+.pill[title] { cursor: help; }
 
 /* Region label. Quieter than .pill: it is context for the hit, not a verdict on it.
    .warn marks a 5'UTR window, which no evaluation stratum covers. */
@@ -274,8 +285,15 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-spa
         <table id="hits">
           <thead>
             <tr>
-              <th>#</th><th>Start</th><th id="regionhead" hidden>Region</th>
-              <th>Score</th><th>Pairing</th><th>bp</th>
+              <th data-sort="rank" tabindex="0" title="Rank by score">#</th>
+              <th data-sort="start" tabindex="0" title="Sort by position">Start</th>
+              <th data-sort="region" id="regionhead" tabindex="0"
+                  title="Sort by region, 5&prime; to 3&prime;" hidden>Region</th>
+              <th data-sort="score" tabindex="0" aria-sort="descending"
+                  title="Sort by score">Score</th>
+              <th data-sort="pairing" tabindex="0"
+                  title="Sort by binding type, canonical seeds first">Pairing</th>
+              <th data-sort="bp" tabindex="0" title="Sort by base pairs">bp</th>
               <th>Window (5&prime;&rarr;3&prime;, mRNA sense)</th>
             </tr>
           </thead>
