@@ -1,13 +1,51 @@
-# `src/webapp/` — the in-browser 3'UTR scan
+# `src/webapp/` — the in-browser target scan
 
 Build scripts for the page deployed at **https://rafailtn.github.io/mreseeker/**. The page
 itself is `docs/`, which is what GitHub Pages serves; this directory only builds into it.
 
-A single page that scans a human gene's 3'UTR for MRESeeker target sites with no server
-and no install: `cnn_checkpoints/mreseeker.pt` is exported to ONNX and runs client-side
-through onnxruntime-web. The user picks a miRNA (miRBase name or pasted mature sequence)
-and a gene (symbol, ENSG or MANE transcript id); the page tiles that gene's 3'UTR into
-50-nt windows, scores every one, and reports the peaks.
+A single page that scans a human gene for MRESeeker target sites with no server and no
+install: `cnn_checkpoints/mreseeker.pt` is exported to ONNX and runs client-side through
+onnxruntime-web. The user picks a miRNA (miRBase name or pasted mature sequence) and a gene
+(symbol, ENSG or MANE transcript id); the page tiles that gene into 50-nt windows, scores
+every one, and reports the peaks.
+
+## Two scan spaces, two buttons
+
+The page offers **Scan 3′UTR** and **Scan transcript** side by side, and which buttons
+appear is decided by the data published next to it, not by `app.js`:
+
+| button | index | blob | what one sequence is |
+|---|---|---|---|
+| Scan 3′UTR | `data/genes.json` | `utr3.bin` (8.5 MB) | the MANE Select 3′UTR |
+| Scan transcript | `data/transcripts.json` | `tx.bin` (17.8 MB) | the whole spliced mRNA |
+
+`build_utr_db.py --region utr3` writes the first pair, `--region transcript` the second,
+under deliberately different names so a transcript build cannot replace the 3′UTR data a
+deployed page already points at. `scan-worker.js` loads whichever indexes it can and
+reports them; a database that is not published gets no button, so the page ships with one
+button or two and never with a control that can only say "not published".
+
+Only the default database's sequences are fetched at startup. `tx.bin` is twice the size
+of `utr3.bin`, and a visitor who only scans 3′UTRs should not pay for it, so it is fetched
+on the first transcript scan — with a byte progress bar, since on the artifact host the
+base64 copy is 23.7 MB — and kept for the rest of the session.
+
+**What the transcript scan is and is not.** TargetScan and DIANA-microT both report against
+one representative 3′UTR per gene, so the 3′UTR stays the primary button. The wider net is
+defensible because this repo already measures the model inside coding sequence:
+`results/viral_evaluation.csv` stratum `region_CDS` carries 7,594 of KSHV's 10,877
+positives and 19,925 of EBV SNU719's 37,571, at twin AUC 0.803 and 0.794 against 0.852 in
+the 3′UTR. **5′UTR windows are characterised by nothing at all** — no stratum covers them —
+so the page labels every window's region, marks a window that straddles a boundary rather
+than filing it under whichever region holds its midpoint, and says in the hits note that a
+5′UTR score has never been measured against anything.
+
+The stop codon falls on the 3′UTR side of `cds_end`, matching `transcripts.py:utr3()` and
+therefore the 3′UTR the other button has always scanned; `build_utr_db.py` verifies that by
+checking the packed mRNA from `cds_end` on against an independently derived `utr3_seq`,
+base for base, and aborts on the first mismatch. A gene present in both builds has the same
+3′UTR sequence in each, so a transcript hit past `cds_end` is a 3′UTR hit at
+`start - cds_end`.
 
 ## Why these choices
 
@@ -107,8 +145,9 @@ src/webapp/fetch_vendor.sh
 # 1. model -> ONNX, verified against PyTorch at four batch sizes
 python3 src/webapp/export_onnx.py
 
-# 2. GENCODE + hg38 -> packed 3'UTR database
-python3 src/webapp/build_utr_db.py
+# 2. GENCODE + hg38 -> packed sequence databases (both, for both buttons)
+python3 src/webapp/build_utr_db.py                     # genes.json + utr3.bin
+python3 src/webapp/build_utr_db.py --region transcript # transcripts.json + tx.bin
 
 # 3. self-test fixture, scored through src/cnn/predict_cnn.py itself
 python3 src/webapp/make_expected.py
@@ -159,18 +198,20 @@ database -- run it before publishing a rebuilt `docs/`.
 src/webapp/
   fetch_vendor.sh    npm            -> docs/vendor/{ort.wasm.min.js,*.wasm}
   build_utr_db.py    GENCODE + hg38 -> docs/data/{utr3.bin,genes.json,mirnas.json}
+                     --region transcript -> docs/data/{tx.bin,transcripts.json}
   export_onnx.py     mreseeker.pt   -> docs/mreseeker.onnx
   make_expected.py   predict_cnn.py -> docs/data/expected.json
 docs/                the served site
   .nojekyll          keeps Jekyll from dropping vendor/
   index.html         UI
   app.js             input handling, score track, hits table
-  scan-worker.js     ONNX session, unpacking, tiling, encoding, seed calling
+  scan-worker.js     ONNX session, both sequence databases, tiling, encoding, duplex
   vendor/            onnxruntime-web 1.31.1 (see docs/vendor/README.md)
 ```
 
-Served payload is about 26 MB: the onnxruntime wasm binary (14.8 MB), the 3'UTR blob
-(8.5 MB), the gene index (1.3 MB) and the model (2.3 MB). Cached after the first visit.
+Served payload is about 28 MB up front: the onnxruntime wasm binary (14.8 MB), the 3'UTR
+blob (8.5 MB), the two gene indexes (1.3 + 1.5 MB) and the model (2.3 MB). A transcript
+scan adds `tx.bin` (17.8 MB) the first time it is used. Cached after the first visit.
 
 ## Two hosts, one page
 

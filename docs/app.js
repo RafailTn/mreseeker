@@ -1,4 +1,10 @@
-/* app.js — UI for the MRESeeker 3'UTR scan. All inference happens in scan-worker.js. */
+/* app.js — UI for the MRESeeker scan. All inference happens in scan-worker.js.
+ *
+ * Two scan spaces, one button each: the 3'UTR of the MANE Select transcript, and the whole
+ * spliced mRNA. Which buttons appear is decided by what the worker reports as published,
+ * not by this file -- a page shipping only data/genes.json shows the 3'UTR button alone,
+ * exactly as before the transcript build existed.
+ */
 (function () {
   "use strict";
 
@@ -6,9 +12,27 @@
   // type: "module" -- scan-worker.js imports the onnxruntime ESM bundle.
   // The ?v= is a cache-buster: browsers hold on to worker scripts, and a stale worker
   // reports exactly the same failure as an unfixed one. Bump it when the worker changes.
-  var worker = new Worker("scan-worker.js?v=5", { type: "module" });
+  var worker = new Worker("scan-worker.js?v=6", { type: "module" });
   var mirnaNames = [], symbols = [], mirnaSet = null, ready = false, lastResult = null;
   var mirnaLoaded = null;      // resolves once data/mirnas.json is parsed
+  var modes = [], defaultMode = "utr3", busy = false;
+
+  /** The button that runs each scan space, in the order they appear in the column. */
+  var BUTTON = { utr3: "run", tx: "runtx" };
+
+  function modeInfo(id) {
+    for (var i = 0; i < modes.length; i++) if (modes[i].id === id) return modes[i];
+    return null;
+  }
+
+  /** Both buttons move together: a scan occupies the one worker, so neither can start. */
+  function setBusy(on) {
+    busy = on;
+    Object.keys(BUTTON).forEach(function (id) {
+      var b = $(BUTTON[id]);
+      b.disabled = on || !ready || !modeInfo(id);
+    });
+  }
 
   /* ------------------------------------------------------------ miRNA input */
 
@@ -90,7 +114,7 @@
     input.addEventListener("focus", open);
     input.addEventListener("blur", function () { setTimeout(close, 120); });
     input.addEventListener("keydown", function (e) {
-      if (box.hidden) { if (e.key === "Enter") $("run").click(); return; }
+      if (box.hidden) { if (e.key === "Enter") run(defaultMode); return; }
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         sel = (sel + (e.key === "ArrowDown" ? 1 : items.length - 1) + items.length) % items.length;
@@ -101,7 +125,7 @@
       } else if (e.key === "Enter") {
         e.preventDefault();
         if (sel >= 0) { input.value = items[sel]; close(); if (onPick) onPick(); }
-        else { close(); $("run").click(); }
+        else { close(); run(defaultMode); }
       } else if (e.key === "Escape") { close(); }
     });
   }
@@ -117,8 +141,10 @@
 
   /* ---------------------------------------------------------------- scanning */
 
-  function run() {
-    if (!ready) return;
+  function run(mode) {
+    if (!ready || busy) return;
+    var info = modeInfo(mode) || modeInfo(defaultMode);
+    if (!info) return;
     var m = readMirna();
     if (m.kind === "loading") { status("Still loading the miRBase table\u2026"); return; }
     if (m.kind === "empty" || m.kind === "bad") {
@@ -128,15 +154,23 @@
     }
     var gene = $("gene").value.trim();
     if (!gene) { status("Enter a gene.", true); $("gene").focus(); return; }
-    $("run").disabled = true;
-    status("Scoring windows\u2026");
+    setBusy(true);
+    // The transcript sequences are fetched on the first transcript scan rather than at
+    // startup, so say what the wait is for instead of showing a stalled "Scoring".
+    status(info.loaded ? "Scoring windows\u2026"
+                       : "Fetching the " + info.space + " sequences (" + mb(info.bytes) +
+                         ", once per visit)\u2026");
     bar(0);
     worker.postMessage({
-      type: "scan", mirnaName: m.name, mirnaSeq: m.seq, geneQuery: gene,
+      type: "scan", mode: info.id,
+      mirnaName: m.name, mirnaSeq: m.seq, geneQuery: gene,
       stride: parseInt($("stride").value, 10),
       threshold: parseFloat($("threshold").value),
     });
   }
+
+  /** A byte count as MB to one decimal; the raw blob, before any host gzip. */
+  function mb(bytes) { return Math.round(bytes / 1e5) / 10 + " MB"; }
 
   /* ------------------------------------------------------------- rendering */
 
@@ -144,6 +178,11 @@
 
   /** Canonical seed classes keep the emphasised pill; seedless/centered/3' do not. */
   function canonical(label) { return /(^|\.)\d?mer|offset6mer/.test(String(label)); }
+
+  /** "3′UTR" or "mRNA", with a typographic prime; the worker sends the plain ASCII form. */
+  function spaceLabel(r) {
+    return (r && r.space === "mRNA") ? "mRNA" : "3\u2032UTR";
+  }
 
   function renderSummary(r) {
     $("resulthead").textContent = r.mirna.name + " \u00d7 " + r.gene.symbol;
@@ -155,14 +194,24 @@
     html += tile("Median window", fmt(r.median));
     html += tile("Peaks reported", String(r.hits.length));
     html += tile("Windows scored", String(r.probs.length));
-    html += tile("3\u2032UTR length", r.gene.length + " nt");
+    html += tile(spaceLabel(r) + " length", r.gene.length + " nt");
     html += "</div>";
     html += '<p class="note" style="margin-top:12px">' +
       r.gene.symbol + " \u00b7 " + r.gene.ensg + " \u00b7 " + r.gene.enst +
       " (MANE Select) \u00b7 " + r.gene.chrom + r.gene.strand +
       " \u00b7 miRNA " + r.mirna.seq +
       " \u00b7 " + above + " of " + r.probs.length + " windows at or above " +
-      fmt(r.threshold, 2) + " \u00b7 scored in " + Math.round(r.ms) + " ms</p>";
+      fmt(r.threshold, 2) + " \u00b7 scored in " + Math.round(r.ms) + " ms";
+    // Where the regions are, in the same coordinates the table's Start column uses, so a
+    // row can be placed without counting pixels off the track. Empty regions are left out
+    // rather than printed as "0-0": 351 MANE transcripts have no annotated 5'UTR.
+    var bands = regionBands(r);
+    if (bands.length) {
+      html += " \u00b7 " + bands.map(function (b) {
+        return b.name + " " + b.lo + "\u2013" + b.hi;
+      }).join(", ");
+    }
+    html += "</p>";
     $("summary").innerHTML = html;
   }
 
@@ -191,6 +240,23 @@
 
     g.font = '10px ' + css("--mono");
     g.textBaseline = "middle";
+
+    // Region bands, for a whole-mRNA scan only. Drawn under the grid and the curve: they
+    // are the backdrop a peak is read against, and a peak 40 nt past the stop codon reads
+    // very differently from one in the middle of the CDS.
+    var bands = regionBands(r);
+    bands.forEach(function (b) {
+      var x0 = x(b.lo), x1 = x(b.hi);
+      if (b.name === "CDS") {
+        g.fillStyle = css("--track");
+        g.fillRect(x0, padT, Math.max(1, x1 - x0), ih);
+      }
+      if (x1 - x0 > 26) {                       // skip a label that would not fit
+        g.fillStyle = css("--muted");
+        g.textAlign = "center";
+        g.fillText(b.name, (x0 + x1) / 2, padT + 6);
+      }
+    });
 
     // grid and y labels
     g.strokeStyle = css("--line"); g.fillStyle = css("--muted"); g.lineWidth = 1;
@@ -230,17 +296,46 @@
       g.beginPath(); g.arc(px, py, 3, 0, Math.PI * 2); g.fill();
     });
 
+    // Region boundaries, over the curve so they are not buried by the filled area.
+    if (bands.length > 1) {
+      g.setLineDash([2, 2]);
+      g.strokeStyle = css("--muted");
+      g.lineWidth = 1;
+      bands.slice(1).forEach(function (b) {
+        var bx = Math.round(x(b.lo)) + 0.5;
+        g.beginPath(); g.moveTo(bx, padT); g.lineTo(bx, padT + ih); g.stroke();
+      });
+      g.setLineDash([]);
+    }
+
     // x labels
     g.fillStyle = css("--muted"); g.textAlign = "left";
     g.fillText("0", padL, h - padB / 2);
     g.textAlign = "right";
     g.fillText(utr + " nt", w - padR, h - padB / 2);
     g.textAlign = "center";
-    g.fillText("position in 3\u2032UTR", padL + iw / 2, h - padB / 2);
+    g.fillText("position in " + (r.space === "mRNA" ? "mRNA" : "3\u2032UTR"),
+               padL + iw / 2, h - padB / 2);
 
     $("tracknote").textContent =
       "One point per 50-nt window, plotted at the window midpoint. Dashed line is the " +
-      fmt(r.threshold, 2) + " cut; filled dots are the peaks listed below.";
+      fmt(r.threshold, 2) + " cut; filled dots are the peaks listed below." +
+      (bands.length > 1
+        ? " Dashed verticals are the region boundaries and the shaded span is the CDS; " +
+          "the stop codon falls on the 3\u2032UTR side of the CDS, not inside it."
+        : "");
+  }
+
+  /** The regions of the scanned sequence as [lo, hi) spans, 5'->3'. Empty for a 3'UTR. */
+  function regionBands(r) {
+    if (!r.hasRegions || r.gene.cdsStart === null || r.gene.cdsStart === undefined) {
+      return [];
+    }
+    return [
+      { name: "5\u2032UTR", lo: 0, hi: r.gene.cdsStart },
+      { name: "CDS", lo: r.gene.cdsStart, hi: r.gene.cdsEnd },
+      { name: "3\u2032UTR", lo: r.gene.cdsEnd, hi: r.gene.length },
+    ].filter(function (b) { return b.hi > b.lo; });
   }
 
   /* One cell naming the region(s) a window falls in.
@@ -362,32 +457,60 @@
     var m = e.data;
 
     if (m.type === "progress") {
-      status(m.stage + (m.total ? " " + m.done + " / " + m.total : "\u2026"));
+      // done/total count windows while scoring and megabytes while a blob downloads; the
+      // worker names the unit when there is one, and sends no total when the host's
+      // content-length cannot be trusted (a gzipped body decodes past it).
+      status(m.stage + (m.total ? " " + m.done + " / " + m.total +
+                                  (m.unit ? " " + m.unit : "") : "\u2026"));
       if (m.total) bar(m.done / m.total);
 
     } else if (m.type === "ready") {
       ready = true;
       mirnaNames = m.mirnaNames;
       symbols = m.symbols.slice().sort();
-      // What is actually published decides the wording and the Region column: the worker
-      // prefers transcripts.json over genes.json, so dropping in a whole-mRNA build
-      // switches the page over with no edit here.
-      if (m.hasRegions) {
-        $("regionhead").hidden = false;
-        $("run").textContent = "Scan transcript";
+      modes = m.modes;
+      defaultMode = m.defaultMode;
+
+      // One button per published database, and nothing for a database that is not there:
+      // a control that can only report "not published" is worse than no control.
+      Object.keys(BUTTON).forEach(function (id) {
+        $(BUTTON[id]).hidden = !modeInfo(id);
+      });
+      var tx = modeInfo("tx");
+      if (tx) {
+        $("runhint").hidden = false;
+        $("runhint").textContent =
+          "The 3\u2032UTR is what TargetScan and DIANA-microT report against. The " +
+          "transcript scan adds the 5\u2032UTR and CDS, fetches " + mb(tx.bytes) +
+          " of sequence the first time, and labels each window's region \u2014 5\u2032UTR " +
+          "windows are not covered by any evaluation stratum.";
       }
-      $("dbline").innerHTML = m.nGenes.toLocaleString() + " genes (" +
-        esc(m.transcriptSet) + (m.hasRegions ? " spliced mRNAs" : " 3\u2032UTRs") +
-        ", hg38/" + esc(m.annotation.replace(/\.gtf\.gz$/, "")) +
-        ") \u00b7 " + m.nMirnas.toLocaleString() + " mature miRNAs \u00b7 model runs in this browser";
-      $("run").disabled = false;
+
+      $("dbline").innerHTML = modes.map(function (d) {
+        return d.nGenes.toLocaleString() + " " +
+          (d.space === "mRNA" ? "spliced mRNAs" : "3\u2032UTRs");
+      }).join(" \u00b7 ") +
+        " (" + esc(modes[0].transcriptSet) + ", hg38/" +
+        esc(String(modes[0].annotation).replace(/\.gtf\.gz$/, "")) + ") \u00b7 " +
+        m.nMirnas.toLocaleString() + " mature miRNAs \u00b7 model runs in this browser";
+      // Two builds from different annotations would put the same gene at two different
+      // lengths, and nothing downstream would notice. Say so rather than average over it.
+      if (modes.length > 1 && modes.some(function (d) {
+        return d.annotation !== modes[0].annotation ||
+               d.transcriptSet !== modes[0].transcriptSet;
+      })) {
+        $("dbline").innerHTML += ' <strong>\u2014 the two databases were built from ' +
+          'different annotations; coordinates are not comparable between them.</strong>';
+      }
+
+      setBusy(false);
       status("Ready.");
       bar(0);
       mirnaLoaded.then(function () {
         wireSuggest("mirna", "mirsuggest", mirnaNames, updateMirnaHint);
         wireSuggest("gene", "genesuggest", symbols, null);
         updateMirnaHint();
-        run();                                 // open in a working state, not an empty shell
+        run(defaultMode);                      // open in a working state, not an empty shell
       });
 
     } else if (m.type === "result") {
@@ -397,6 +520,13 @@
       // disabled for good, with no clue why.
       try {
         lastResult = m;
+        var mi = modeInfo(m.mode);
+        if (mi) mi.loaded = true;              // its sequences are in memory from now on
+        // Per result, not per page: with both buttons present the column is there for one
+        // scan and gone for the next, so it follows the result being shown.
+        $("regionhead").hidden = !m.hasRegions;
+        $("trackhead").textContent = "Score along the " +
+          (m.space === "mRNA" ? "transcript" : "3\u2032UTR");
         renderSummary(m);
         $("trackpanel").hidden = false;
         $("hitspanel").hidden = false;
@@ -412,24 +542,25 @@
         bar(0);
         throw err;                             // still surfaces in the console
       } finally {
-        $("run").disabled = false;
+        setBusy(false);
       }
 
     } else if (m.type === "error") {
       status(m.message, true);
       bar(0);
-      $("run").disabled = !ready;
+      setBusy(false);
     }
   };
 
   worker.onerror = function (e) {
     status("The scanner failed to start: " + (e.message || "unknown error"), true);
-    // Leave the button usable once the worker has loaded: a failure during a scan is
+    // Leave the buttons usable once the worker has loaded: a failure during a scan is
     // worth retrying, and a dead control tells the user nothing.
-    $("run").disabled = !ready;
+    setBusy(false);
   };
 
-  $("run").addEventListener("click", run);
+  $("run").addEventListener("click", function () { run("utr3"); });
+  $("runtx").addEventListener("click", function () { run("tx"); });
 
   $("stride").addEventListener("input", function () {
     $("strideval").textContent = $("stride").value + " nt";
@@ -441,19 +572,33 @@
 
   $("copy").addEventListener("click", function () {
     if (!lastResult) return;
+    // Coordinates are offsets into whatever was scanned, so the column names and the
+    // header say which: utr_start in a 3'UTR scan is not tx_start in a transcript scan.
+    var whole = lastResult.space === "mRNA";
+    var pre = whole ? "tx" : "utr";
     var lines = ["# MRESeeker scan: " + lastResult.mirna.name + " x " + lastResult.gene.symbol,
-      "# " + lastResult.gene.enst + " (MANE Select), 3'UTR " + lastResult.gene.length + " nt",
+      "# " + lastResult.gene.enst + " (MANE Select), " +
+      (whole ? "spliced mRNA " : "3'UTR ") + lastResult.gene.length + " nt",
       "# miRNA " + lastResult.mirna.seq + ", stride " + lastResult.stride +
       " nt, cut " + lastResult.threshold.toFixed(2),
       "# score ranks windows; it is not a probability that the site is functional",
       "# pairing is decoded from the sequence pair (duplex_decode.py, lambda=0), not from",
-      "# the model's attribution; pair_lo/pair_hi are 0-based offsets within the window",
-      ["rank", "utr_start", "utr_end", "score", "pairing", "wc", "gu", "mm", "bulged",
-       "seed_paired", "pair_lo", "pair_hi", "window_seq"].join("\t")];
+      "# the model's attribution; pair_lo/pair_hi are 0-based offsets within the window"];
+    if (whole) {
+      lines.push("# coordinates are 0-based offsets into the spliced mRNA; CDS " +
+                 lastResult.gene.cdsStart + "-" + lastResult.gene.cdsEnd +
+                 ", stop codon on the 3'UTR side of the second boundary",
+                 "# 5'UTR windows are covered by no evaluation stratum");
+    }
+    lines.push(["rank", pre + "_start", pre + "_end", "score"]
+      .concat(whole ? ["region"] : [])
+      .concat(["pairing", "wc", "gu", "mm", "bulged",
+               "seed_paired", "pair_lo", "pair_hi", "window_seq"]).join("\t"));
     lastResult.hits.forEach(function (h, k) {
-      lines.push([k + 1, h.start, h.start + 50, h.prob.toFixed(4), h.duplex,
-                  h.nWC, h.nGU, h.nMM, h.nBulge, h.seedPaired,
-                  h.pairLo, h.pairHi, h.seq].join("\t"));
+      lines.push([k + 1, h.start, h.start + 50, h.prob.toFixed(4)]
+        .concat(whole ? [h.region + (h.spans ? "(spans)" : "")] : [])
+        .concat([h.duplex, h.nWC, h.nGU, h.nMM, h.nBulge, h.seedPaired,
+                 h.pairLo, h.pairHi, h.seq]).join("\t"));
     });
     var text = lines.join("\n");
     navigator.clipboard.writeText(text).then(function () {

@@ -45,19 +45,54 @@ const WIN = 50;          // model MRE length
 const MAX_MIRNA = 30;    // model miRNA length
 const PAD = 4;           // index for unknown/padding; maps to an all-zero pairing row
 
-let session = null, genes = null, mirnas = null, blob = null, expected = null;
-let symIndex = null;     // upper-case symbol/ENSG/ENST -> row in genes
+let session = null, mirnas = null, expected = null;
+
+/* ------------------------------------------------------------------ databases
+ *
+ * Two sequence databases can be published side by side, and the page offers one scan
+ * button per database that is actually there rather than choosing for the user:
+ *
+ *   utr3  data/genes.json       + utr3.bin  -- MANE Select 3'UTRs, the original scan space
+ *   tx    data/transcripts.json + tx.bin    -- whole spliced mRNAs, with CDS boundaries
+ *
+ * build_utr_db.py names the two sets of files apart on purpose, so a transcript build
+ * cannot silently replace the 3'UTR data a deployed page is already pointing at. Both are
+ * optional here: whichever indexes load decide which buttons exist, and a page with only
+ * genes.json behaves exactly as it did before the transcript build existed.
+ *
+ * Only the default database's sequence blob is fetched at startup. The whole-mRNA blob is
+ * roughly twice the size of the 3'UTR one, and a visitor who only scans 3'UTRs should not
+ * pay for it; it is fetched on the first transcript scan and kept from then on.
+ */
+const DB = {
+  utr3: {
+    id: "utr3", indexFile: "data/genes.json", fallbackStem: "utr3",
+    space: "3'UTR",            // what one sequence IS, for messages and axis labels
+    index: null, blob: null, symIndex: null, pending: null,
+  },
+  tx: {
+    id: "tx", indexFile: "data/transcripts.json", fallbackStem: "tx",
+    space: "mRNA",
+    index: null, blob: null, symIndex: null, pending: null,
+  },
+};
+
+/** The databases that loaded, default first; the default is the one the page opens on. */
+function loaded() {
+  return [DB.utr3, DB.tx].filter((d) => d.index);
+}
 
 function post(type, payload) { self.postMessage({ type, ...payload }); }
 
-/** True when the published index carries CDS boundaries, i.e. a whole-mRNA build. */
-function hasRegions() {
-  return !!(genes && genes.cds_start && genes.cds_end);
+/** True when this database's index carries CDS boundaries, i.e. a whole-mRNA build. */
+function hasRegions(db) {
+  return !!(db && db.index && db.index.cds_start && db.index.cds_end);
 }
 
-/** Blob file stem named by the index; "utr3" for an index written before the field. */
-function blobStem() {
-  return String((genes && genes.blob) || "utr3.bin").replace(/\.bin$/, "");
+/** Blob file stem named by the index; the per-database default for an older index. */
+function blobStem(db) {
+  return String((db.index && db.index.blob) || `${db.fallbackStem}.bin`)
+    .replace(/\.bin$/, "");
 }
 
 /* ---------------------------------------------------------------- loading */
@@ -68,29 +103,52 @@ async function fetchJSON(path) {
   return r.json();
 }
 
-/** The published index, preferring the whole-mRNA build when one is deployed.
+/** Load one database's index, returning false if it is not published here.
  *
- * build_utr_db.py writes transcripts.json for --region transcript and genes.json for
- * --region utr3, under deliberately different names so both can sit in data/ at once.
- * Trying the wider one first means dropping in tx.bin + transcripts.json switches the app
- * over with no code change, and removing them switches it back.
+ * A missing path is not always an HTTP error: a host that answers an unknown path with
+ * its own index.html returns 200 and HTML, so the parse failing is as much a "not
+ * published" answer as a 404 is, and a body that parses but carries none of the arrays
+ * this worker reads is treated the same way rather than failing later inside a scan.
  */
-async function loadIndex() {
+async function loadIndexInto(db) {
   try {
-    const r = await fetch("data/transcripts.json");
-    if (r.ok) return await r.json();
-  } catch (e) { /* fall through to the 3'UTR index */ }
-  return fetchJSON("data/genes.json");
+    const r = await fetch(db.indexFile);
+    if (!r.ok) return false;
+    const j = await r.json();
+    if (!j || !Array.isArray(j.symbol) || !Array.isArray(j.offset)) return false;
+    db.index = j;
+    db.symIndex = new Map();
+    for (let i = 0; i < j.symbol.length; i++) {
+      db.symIndex.set(j.symbol[i].toUpperCase(), i);
+      db.symIndex.set(j.ensg[i].toUpperCase(), i);
+      db.symIndex.set(j.enst[i].toUpperCase(), i);
+    }
+    return true;
+  } catch (e) {
+    return false;                       // not served, or served as something else
+  }
 }
 
 async function load() {
-  post("progress", { stage: "Loading gene database" });
-  genes = await loadIndex();
+  post("progress", { stage: "Loading the gene index" });
+  // In parallel: the two indexes are independent, and on a page serving only one of them
+  // the other's 404 should not sit in front of the one that is there.
+  await Promise.all([loadIndexInto(DB.utr3), loadIndexInto(DB.tx)]);
+  const dbs = loaded();
+  if (!dbs.length) throw new Error(
+    "No sequence index is published with this page: neither data/genes.json nor " +
+    "data/transcripts.json could be loaded.");
+
   post("progress", { stage: "Loading miRBase table" });
   mirnas = (await fetchJSON("data/mirnas.json")).mirna;
-  post("progress", { stage: hasRegions() ? "Loading transcript sequences"
-                                         : "Loading 3'UTR sequences" });
-  blob = await loadBlob(expectedBlobBytes());
+
+  // Only the default database's sequences are fetched now; the other one waits for its
+  // first scan. dbs[0] is the 3'UTR build whenever it is published, so a page that also
+  // ships the transcript build still opens as cheaply as it always did.
+  const first = dbs[0];
+  post("progress", { stage: `Loading ${first.space} sequences` });
+  await ensureBlob(first);
+
   post("progress", { stage: "Starting the model" });
   session = await ort.InferenceSession.create(await loadModelBytes(), {
     executionProviders: ["wasm"],
@@ -98,23 +156,33 @@ async function load() {
   });
   try { expected = await fetchJSON("data/expected.json"); } catch (e) { expected = null; }
 
-  symIndex = new Map();
-  for (let i = 0; i < genes.symbol.length; i++) {
-    symIndex.set(genes.symbol[i].toUpperCase(), i);
-    symIndex.set(genes.ensg[i].toUpperCase(), i);
-    symIndex.set(genes.enst[i].toUpperCase(), i);
-  }
+  // The symbol list feeding the gene box is the union: a gene can be in one build and not
+  // the other (a 3'UTR under 50 nt is dropped from the 3'UTR build but its mRNA is not),
+  // and a name that only one button can serve is better suggested with a clear error from
+  // that button than hidden from the box altogether.
+  const union = new Set();
+  for (const d of dbs) for (const s of d.index.symbol) union.add(s);
+
   post("ready", {
-    nGenes: genes.symbol.length,
+    modes: dbs.map((d) => ({
+      id: d.id,
+      space: d.space,
+      nGenes: d.index.symbol.length,
+      // "utr3" or "transcript"; an index predating the region field is a 3'UTR build.
+      scanRegion: d.index.region || "utr3",
+      hasRegions: hasRegions(d),
+      annotation: d.index.annotation,
+      transcriptSet: d.index.transcript_set,
+      // What the page would download for this database, so the button can say so before
+      // the user commits to it.
+      bytes: expectedBlobBytes(d),
+      loaded: !!d.blob,
+    })),
+    defaultMode: first.id,
     nMirnas: Object.keys(mirnas).length,
-    annotation: genes.annotation,
-    transcriptSet: genes.transcript_set,
-    // "utr3" or "transcript"; an index predating the region field is a 3'UTR build.
-    scanRegion: genes.region || "utr3",
-    hasRegions: hasRegions(),
     hasExpected: !!expected,
     mirnaNames: Object.keys(mirnas),
-    symbols: genes.symbol,
+    symbols: Array.from(union),
   });
 }
 
@@ -131,22 +199,72 @@ async function load() {
  * implies, the graph against the protobuf field header every ONNX file starts with.
  */
 
-/** Byte length utr3.bin must have, derived from the gene index itself. */
-function expectedBlobBytes() {
+/** Byte length this database's blob must have, derived from its own index. */
+function expectedBlobBytes(db) {
   let maxEnd = 0;
-  for (let i = 0; i < genes.offset.length; i++) {
-    const end = genes.offset[i] + genes.length[i];
+  for (let i = 0; i < db.index.offset.length; i++) {
+    const end = db.index.offset[i] + db.index.length[i];
     if (end > maxEnd) maxEnd = end;
   }
   return Math.ceil(maxEnd / 4);
 }
 
-async function loadBlob(wantBytes) {
-  const stem = blobStem();                      // "utr3" or "tx", per the index
+/** This database's sequences, fetched once and kept.
+ *
+ * The in-flight promise is shared, so two scans started before the first fetch returns
+ * wait on one download rather than racing two; a failure clears it, so the next scan
+ * retries instead of being stuck with a rejected promise for the rest of the session.
+ */
+function ensureBlob(db) {
+  if (db.blob) return Promise.resolve(db.blob);
+  if (!db.pending) {
+    db.pending = loadBlob(db).then(
+      (b) => { db.blob = b; return b; },
+      (e) => { db.pending = null; throw e; });
+  }
+  return db.pending;
+}
+
+/** Read a response body with byte progress, so a 17.8 MB blob is not a frozen bar.
+ *
+ * `content-length` is the number of bytes ON THE WIRE, so a body the host gzips decodes to
+ * more than it promised; rather than report 140% the total is dropped once it is passed,
+ * and the page falls back to counting up with no bar.
+ */
+async function readWithProgress(r, onProgress) {
+  if (!r.body || typeof r.body.getReader !== "function") {
+    return new Uint8Array(await r.arrayBuffer());
+  }
+  const total = Number(r.headers.get("content-length")) || 0;
+  const reader = r.body.getReader();
+  const chunks = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    got += value.length;
+    if (onProgress) onProgress(got, got <= total ? total : 0);
+  }
+  const out = new Uint8Array(got);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.length; }
+  return out;
+}
+
+async function loadBlob(db) {
+  const wantBytes = expectedBlobBytes(db);
+  const stem = blobStem(db);                    // "utr3" or "tx", per the index
+  const onBytes = (got, total) => post("progress", {
+    stage: `Loading ${db.space} sequences`,
+    done: Math.round(got / 1e5) / 10,
+    total: total ? Math.round(total / 1e5) / 10 : 0,
+    unit: "MB",
+  });
   try {
     const r = await fetch(`data/${stem}.bin`);
     if (r.ok) {
-      const buf = new Uint8Array(await r.arrayBuffer());
+      const buf = await readWithProgress(r, onBytes);
       if (buf.length === wantBytes) return buf;
       console.warn(`${stem}.bin is ${buf.length} bytes, expected ${wantBytes}; using base64.`);
     }
@@ -156,7 +274,10 @@ async function loadBlob(wantBytes) {
   if (!r2.ok) throw new Error(
     `Could not load the sequences: data/${stem}.bin failed its size check and ` +
     `data/${stem}.b64.txt returned HTTP ${r2.status}.`);
-  const buf = b64ToBytes((await r2.text()).trim());
+  // Read as bytes, not .text(), so this path reports progress too: it is the one the
+  // artifact host always takes, and there the blob is a third larger again.
+  const b64 = new TextDecoder().decode(await readWithProgress(r2, onBytes));
+  const buf = b64ToBytes(b64.trim());
   if (buf.length !== wantBytes) throw new Error(
     `data/${stem}.b64.txt decoded to ${buf.length} bytes, expected ${wantBytes}. ` +
     `The sequence database and the gene index are from different builds.`);
@@ -202,8 +323,9 @@ function b64ToBytes(b64) {
   return out;
 }
 
-/** Unpack `length` bases starting at nucleotide `off` of the 2-bit blob. */
-function unpack2bit(off, length) {
+/** Unpack `length` bases starting at nucleotide `off` of a database's 2-bit blob. */
+function unpack2bit(db, off, length) {
+  const blob = db.blob;
   const out = new Uint8Array(length);
   const A = 65, C = 67, G = 71, T = 84, LUT = [A, C, G, T];
   for (let k = 0; k < length; k++) {
@@ -214,24 +336,31 @@ function unpack2bit(off, length) {
 }
 
 /** Restore the N runs recorded for this transcript (2-bit cannot encode N). */
-function withNs(seq, enst) {
-  const runs = genes.n_runs && genes.n_runs[enst];
+function withNs(db, seq, enst) {
+  const runs = db.index.n_runs && db.index.n_runs[enst];
   if (!runs || !runs.length) return seq;
   const a = seq.split("");
   for (const [s, L] of runs) for (let k = s; k < s + L; k++) a[k] = "N";
   return a.join("");
 }
 
-function getGene(query) {
-  const i = symIndex.get(String(query).trim().toUpperCase().split(".")[0]);
+/** Does this database hold `query` at all? Cheap, and needs no blob. */
+function rowOf(db, query) {
+  if (!db.index) return undefined;
+  return db.symIndex.get(String(query).trim().toUpperCase().split(".")[0]);
+}
+
+function getGene(db, query) {
+  const i = rowOf(db, query);
   if (i === undefined) return null;
+  const x = db.index;
   return {
-    row: i, symbol: genes.symbol[i], ensg: genes.ensg[i], enst: genes.enst[i],
-    chrom: genes.chrom[i], strand: genes.strand[i], length: genes.length[i],
-    seq: withNs(unpack2bit(genes.offset[i], genes.length[i]), genes.enst[i]),
+    row: i, symbol: x.symbol[i], ensg: x.ensg[i], enst: x.enst[i],
+    chrom: x.chrom[i], strand: x.strand[i], length: x.length[i],
+    seq: withNs(db, unpack2bit(db, x.offset[i], x.length[i]), x.enst[i]),
     // Absent in a 3'UTR-only build, in which case every window is 3'UTR by construction.
-    cdsStart: genes.cds_start ? genes.cds_start[i] : null,
-    cdsEnd: genes.cds_end ? genes.cds_end[i] : null,
+    cdsStart: x.cds_start ? x.cds_start[i] : null,
+    cdsEnd: x.cds_end ? x.cds_end[i] : null,
   };
 }
 
@@ -390,11 +519,31 @@ function peaks(starts, probs, threshold, minSep) {
 
 /* ------------------------------------------------------------------ handlers */
 
-async function scan({ mirnaName, mirnaSeq, geneQuery, stride, threshold }) {
-  const g = getGene(geneQuery);
-  if (!g) { post("error", { message: `No gene matching "${geneQuery}". Try a HGNC symbol (TP53), an Ensembl gene (ENSG00000141510) or a MANE transcript (ENST00000269305).` }); return; }
+async function scan({ mode, mirnaName, mirnaSeq, geneQuery, stride, threshold }) {
+  const db = DB[mode] || loaded()[0];
+  if (!db || !db.index) {
+    post("error", { message: `The ${mode} database is not published with this page.` });
+    return;
+  }
+
+  // The gene is looked up before the blob is fetched: a typo should not cost a download,
+  // and a name the other database does have is worth saying so rather than flatly
+  // reporting it missing -- the two builds do not hold exactly the same genes.
+  const i = rowOf(db, geneQuery);
+  if (i === undefined) {
+    const other = loaded().find((d) => d !== db && rowOf(d, geneQuery) !== undefined);
+    post("error", { message: other
+      ? `"${geneQuery}" is not in the ${db.space} build, but it is in the ${other.space} build \u2014 use the other scan button.`
+      : `No gene matching "${geneQuery}". Try a HGNC symbol (TP53), an Ensembl gene (ENSG00000141510) or a MANE transcript (ENST00000269305).` });
+    return;
+  }
+
+  if (!db.blob) post("progress", { stage: `Loading ${db.space} sequences` });
+  await ensureBlob(db);
+
+  const g = getGene(db, geneQuery);
   const starts = tile(g.length, stride);
-  if (!starts.length) { post("error", { message: `${g.symbol} has a ${g.length} nt ${hasRegions() ? "mRNA" : "3'UTR"}, shorter than the model's 50 nt window.` }); return; }
+  if (!starts.length) { post("error", { message: `${g.symbol} has a ${g.length} nt ${db.space}, shorter than the model's 50 nt window.` }); return; }
 
   const t0 = performance.now();
   const probs = await scoreWindows(mirnaSeq, g.seq, starts, (done, total) =>
@@ -419,7 +568,11 @@ async function scan({ mirnaName, mirnaSeq, geneQuery, stride, threshold }) {
             strand: g.strand, length: g.length,
             cdsStart: g.cdsStart, cdsEnd: g.cdsEnd },
     mirna: { name: mirnaName, seq: mirnaSeq },
-    hasRegions: hasRegions(),
+    // Which button produced this, so the page labels the axis, the length tile and the
+    // exported header with the space actually scanned instead of assuming the 3'UTR.
+    mode: db.id,
+    space: db.space,
+    hasRegions: hasRegions(db),
     stride, threshold, ms,
     starts: Array.from(starts), probs: Array.from(probs),
     median: sorted[sorted.length >> 1], mean: sum / probs.length, max,
@@ -437,10 +590,15 @@ async function scan({ mirnaName, mirnaSeq, geneQuery, stride, threshold }) {
  */
 async function selftest() {
   if (!expected) { post("error", { message: "expected.json is not published with this page, so the self-test cannot run." }); return; }
+  // The fixture's utr_length and window starts are 3'UTR coordinates, so the self-test is
+  // a check of the 3'UTR build specifically; it cannot be run against the mRNA blob.
+  const db = DB.utr3;
+  if (!db.index) { post("error", { message: "expected.json is a 3'UTR fixture, but data/genes.json is not published with this page." }); return; }
+  await ensureBlob(db);
   const rows = [];
   let worst = 0;
   for (const pair of expected.pairs) {
-    const g = getGene(pair.enst);
+    const g = getGene(db, pair.enst);
     const mseq = mirnas[pair.mirna] ? mirnas[pair.mirna][0] : null;
     if (!g || !mseq) { rows.push({ pair: `${pair.mirna} x ${pair.gene}`, status: "skipped", detail: "not in the published database" }); continue; }
     const utrOK = g.length === pair.utr_length;

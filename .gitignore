@@ -107,7 +107,12 @@ permutation_importance.tsv
 # export_onnx.py whenever those run. Tracking them would store the same data
 # twice; scan-worker.js reaches for them only when the raw file fails its check.
 docs/data/utr3.b64.txt
+docs/data/tx.b64.txt
 docs/mreseeker.onnx.b64.txt
+
+# The .gz copies likewise: build_utr_db.py writes them beside each index for a host
+# that can serve a pre-compressed body, and GitHub Pages compresses on its own.
+docs/data/*.json.gz
 
 # The desktop-binaries workflow is held back from the remote for now: pushing a
 # file under .github/workflows/ needs a token carrying the `workflow` scope.
