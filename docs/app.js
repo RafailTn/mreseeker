@@ -560,25 +560,20 @@
       Object.keys(BUTTON).forEach(function (id) {
         $(BUTTON[id]).hidden = !modeInfo(id);
       });
-      $("dbline").innerHTML = modes.map(function (d) {
-        return d.nGenes.toLocaleString() + " " +
-          (d.space === "mRNA" ? "spliced mRNAs" : "3\u2032UTRs");
-      }).join(" \u00b7 ") +
-        " (" + esc(modes[0].transcriptSet) + ", hg38/" +
-        esc(String(modes[0].annotation).replace(/\.gtf\.gz$/, "")) + ") \u00b7 " +
-        m.nMirnas.toLocaleString() + " mature miRNAs \u00b7 model runs in this browser";
       // Two builds from different annotations would put the same gene at two different
       // lengths, and nothing downstream would notice. Say so rather than average over it.
-      if (modes.length > 1 && modes.some(function (d) {
+      // The database line this used to be appended to is gone, so it goes to the status
+      // line instead, in place of "Ready." rather than after it.
+      var mixedBuilds = modes.length > 1 && modes.some(function (d) {
         return d.annotation !== modes[0].annotation ||
                d.transcriptSet !== modes[0].transcriptSet;
-      })) {
-        $("dbline").innerHTML += ' <strong>\u2014 the two databases were built from ' +
-          'different annotations; coordinates are not comparable between them.</strong>';
-      }
+      });
 
       setBusy(false);
-      status("Ready.");
+      status(mixedBuilds
+        ? "The two databases were built from different annotations; coordinates are not " +
+          "comparable between them."
+        : "Ready.", mixedBuilds);
       bar(0);
       mirnaLoaded.then(function () {
         wireSuggest("mirna", "mirsuggest", mirnaNames, updateMirnaHint);

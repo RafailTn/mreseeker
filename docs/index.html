@@ -159,17 +159,25 @@ th[aria-sort="descending"]::after { content: " \2193"; opacity: 1; }
 th[aria-sort] { color: var(--ink); }
 td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A styled scrollbar is always drawn: the platform overlay one (macOS, mobile) hides when
-   idle, and the duplex column is wide enough that the right edge is easy to miss. */
-.tablewrap { overflow-x: auto; padding-bottom: 4px;
-             scrollbar-width: auto; scrollbar-color: var(--muted) var(--track); }
-.tablewrap::-webkit-scrollbar { height: 10px; -webkit-appearance: none; }
-.tablewrap::-webkit-scrollbar-track { background: var(--track); border-radius: 5px; }
-.tablewrap::-webkit-scrollbar-thumb { background: var(--muted); border-radius: 5px;
+   idle, and the duplex column is wide enough that the right edge is easy to miss.
+   The two styling systems must not be mixed: Chrome 121+ ignores every ::-webkit-scrollbar
+   rule on an element that also sets scrollbar-color or scrollbar-width, which leaves the
+   bar at the platform default. So the standard properties go behind a query that only an
+   engine without the pseudo-elements (Firefox) answers. */
+.tablewrap { overflow-x: auto; padding-bottom: 4px; }
+.tablewrap::-webkit-scrollbar { height: 12px; -webkit-appearance: none; }
+.tablewrap::-webkit-scrollbar-track { background: var(--track); border-radius: 6px; }
+.tablewrap::-webkit-scrollbar-thumb { background: var(--muted); border-radius: 6px;
                                       border: 2px solid var(--track); }
 .tablewrap::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+@supports not selector(::-webkit-scrollbar) {
+  .tablewrap { scrollbar-width: thin; scrollbar-color: var(--muted) var(--track); }
+}
 /* A mirror scrollbar above the table, kept in step with the real one by the script at the
-   end of the page: on a long hits list the bottom bar is a screen or more away. */
-.topscroll { overflow-y: hidden; padding-bottom: 0; margin: 8px 0 4px; }
+   end of the page: on a long hits list the bottom bar is a screen or more away. The inner
+   div is 1 px tall, so the box is the scrollbar and nothing else; min-height guarantees the
+   gutter has room to draw even where an auto height would collapse to that 1 px. */
+.topscroll { overflow-y: hidden; padding-bottom: 0; margin: 10px 0 6px; min-height: 12px; }
 .topscroll > div { height: 1px; }
 .topscroll[hidden] { display: none; }
 .seqcell { font-family: var(--mono); font-size: 0.78125rem; letter-spacing: 0.02em; white-space: nowrap; }
@@ -323,7 +331,6 @@ footer.site a { color: var(--muted); }
       <li>No sequence leaves your machine</li>
       <li>18,604 genes &middot; 2,652 miRNAs</li>
     </ul>
-    <p class="sub" id="dbline">Loading the model and sequence database&hellip;</p>
   </div>
 </header>
 
@@ -499,16 +506,19 @@ footer.site a { color: var(--muted); }
 <script src="app.js"></script>
 <script>
 /* Mirror scrollbar above the hits table (see .topscroll). Its inner div is sized to the
-   table's scroll width, and scrolling either bar moves the other. Observers resize it after
+   wrap's scroll width, and scrolling either bar moves the other. Observers resize it after
    every scan and re-sort, since app.js rebuilds the tbody each time. */
 (function () {
   var top = document.getElementById("topscroll");
   var wrap = document.getElementById("tablewrap");
-  var table = document.getElementById("hits");
+  var table = document.getElementById("hits");   // observed, not measured
   var inner = top.firstElementChild;
   function size() {
-    inner.style.width = table.scrollWidth + "px";
-    top.hidden = table.scrollWidth <= wrap.clientWidth + 1;
+    // Measured on the scroll container itself, not on the table: wrap.scrollWidth is the
+    // width the real bar scrolls through, whatever the table's own layout width works out to.
+    var w = wrap.scrollWidth;
+    inner.style.width = w + "px";
+    top.hidden = w - wrap.clientWidth <= 1;
   }
   // No lock flag: copying only when the two differ cannot loop, since the echoed scroll
   // event finds them already equal.
