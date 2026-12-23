@@ -158,7 +158,20 @@ th[aria-sort="ascending"]::after { content: " \2191"; opacity: 1; }
 th[aria-sort="descending"]::after { content: " \2193"; opacity: 1; }
 th[aria-sort] { color: var(--ink); }
 td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.tablewrap { overflow-x: auto; }
+/* A styled scrollbar is always drawn: the platform overlay one (macOS, mobile) hides when
+   idle, and the duplex column is wide enough that the right edge is easy to miss. */
+.tablewrap { overflow-x: auto; padding-bottom: 4px;
+             scrollbar-width: auto; scrollbar-color: var(--muted) var(--track); }
+.tablewrap::-webkit-scrollbar { height: 10px; -webkit-appearance: none; }
+.tablewrap::-webkit-scrollbar-track { background: var(--track); border-radius: 5px; }
+.tablewrap::-webkit-scrollbar-thumb { background: var(--muted); border-radius: 5px;
+                                      border: 2px solid var(--track); }
+.tablewrap::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+/* A mirror scrollbar above the table, kept in step with the real one by the script at the
+   end of the page: on a long hits list the bottom bar is a screen or more away. */
+.topscroll { overflow-y: hidden; padding-bottom: 0; margin: 8px 0 4px; }
+.topscroll > div { height: 1px; }
+.topscroll[hidden] { display: none; }
 .seqcell { font-family: var(--mono); font-size: 0.78125rem; letter-spacing: 0.02em; white-space: nowrap; }
 .seqcell mark { background: var(--signal-soft); color: var(--signal); font-weight: 600; border-radius: 2px; }
 .seqcell mark.gu { background: var(--accent-soft); color: var(--accent); }
@@ -245,7 +258,15 @@ section.block + section.block { border-top: 1px solid var(--line); }
 
 .cols { grid-template-columns: 320px minmax(0, 1fr); gap: 28px; }
 .cols > :first-child { position: sticky; top: 72px; }
-@media (max-width: 860px) { .cols > :first-child { position: static; } }
+/* Must follow the two-column rule above, or that rule wins on phones and the results
+   column collapses to zero width. */
+@media (max-width: 860px) {
+  .cols { grid-template-columns: minmax(0, 1fr); }
+  .cols > :first-child { position: static; }
+  .wrap { padding: 0 16px; }
+  .hero .wrap { padding-top: 36px; padding-bottom: 28px; }
+  section.block { padding: 28px 0; }
+}
 .panel { border-radius: 10px; padding: 20px; }
 .form.panel { background: var(--bg); }
 .results.panel { padding: 0; overflow: hidden; }
@@ -384,7 +405,8 @@ footer.site a { color: var(--muted); }
         <span><i class="mm">G</i> mismatch inside the helix</span>
         <span>unmarked: unpaired</span>
       </div>
-      <div class="tablewrap">
+      <div class="tablewrap topscroll" id="topscroll" aria-hidden="true" hidden><div></div></div>
+      <div class="tablewrap" id="tablewrap">
         <table id="hits">
           <thead>
             <tr>
@@ -431,12 +453,6 @@ footer.site a { color: var(--muted); }
       widens the search to the 5&prime;UTR and CDS.</p>
     </div>
     <div>
-      <h3>Reading the scores</h3>
-      <p>Scores rank windows <strong>within one scan</strong>. They are not calibrated
-      probabilities, 0.5 is not a cutoff, and a long 3&prime;UTR gets a higher best-window
-      score by chance alone. Compare peaks inside a gene, not across genes.</p>
-    </div>
-    <div>
       <h3>The duplex</h3>
       <p>Each hit shows the miRNA/target pairing decoded from the window: Watson&ndash;Crick
       pairs, G&middot;U wobbles and bulges, and a seed-type label (8mer, 7mer, offset,
@@ -450,15 +466,9 @@ footer.site a { color: var(--muted); }
 <div class="wrap prose">
   <div class="sechead"><h2>Run it locally</h2></div>
   <ul>
-    <li><strong>Desktop app.</strong> A single-file executable for Windows, macOS and Linux
-    that serves this page offline. See the <a href="https://github.com/RafailTn/mreseeker/releases" rel="noopener">releases</a>
-    tagged <code>desktop-v*</code>. The binaries are unsigned, so your OS will warn.</li>
     <li><strong>Python.</strong> Clone the <a href="https://github.com/RafailTn/mreseeker" rel="noopener">repository</a> to score
     your own windows in batch with <code>src/cnn/predict_cnn.py</code> or
     <code>explain --duplex</code>.</li>
-    <li><strong>Same scores as Python.</strong> Before each release, 592 reference windows are
-    re-scored in the browser and compared with the PyTorch model; they agree to within
-    6&times;10<sup>&minus;7</sup>.</li>
   </ul>
 </div>
 </section>
@@ -487,5 +497,35 @@ footer.site a { color: var(--muted); }
 </footer>
 
 <script src="app.js"></script>
+<script>
+/* Mirror scrollbar above the hits table (see .topscroll). Its inner div is sized to the
+   table's scroll width, and scrolling either bar moves the other. Observers resize it after
+   every scan and re-sort, since app.js rebuilds the tbody each time. */
+(function () {
+  var top = document.getElementById("topscroll");
+  var wrap = document.getElementById("tablewrap");
+  var table = document.getElementById("hits");
+  var inner = top.firstElementChild;
+  function size() {
+    inner.style.width = table.scrollWidth + "px";
+    top.hidden = table.scrollWidth <= wrap.clientWidth + 1;
+  }
+  // No lock flag: copying only when the two differ cannot loop, since the echoed scroll
+  // event finds them already equal.
+  function sync(from, to) {
+    return function () {
+      if (Math.abs(to.scrollLeft - from.scrollLeft) > 0.5) to.scrollLeft = from.scrollLeft;
+    };
+  }
+  top.addEventListener("scroll", sync(top, wrap), { passive: true });
+  wrap.addEventListener("scroll", sync(wrap, top), { passive: true });
+  if (window.ResizeObserver) {
+    var ro = new ResizeObserver(size); ro.observe(table); ro.observe(wrap);
+  }
+  new MutationObserver(size).observe(table, { childList: true, subtree: true });
+  window.addEventListener("resize", size);
+  size();
+})();
+</script>
 </body>
 </html>
